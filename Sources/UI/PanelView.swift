@@ -222,16 +222,16 @@ struct PanelView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        // 两行布局：搜索框独占首行，五个过滤胶囊等宽均分第二行（选中/未选中字重一致，宽度恒定不跳动）
+        VStack(spacing: 8) {
             SearchField(text: $model.query) { _ in controller?.scheduleReload() }
-                .frame(width: 150)
-            HStack(spacing: 3) {
+                .frame(maxWidth: .infinity)
+            HStack(spacing: 6) {
                 ForEach(FilterKind.allCases, id: \.rawValue) { f in
                     Button(f.label) { controller?.setFilter(f) }
-                        .buttonStyle(PillButtonStyle(isSelected: model.kindFilter == f))
+                        .buttonStyle(PillButtonStyle(isSelected: model.kindFilter == f, fillsWidth: true))
                 }
             }
-            Spacer()
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
     }
@@ -323,19 +323,24 @@ struct PanelView: View {
 // MARK: - 按钮样式
 
 /// 药丸形过滤按钮
+/// 字重恒为 regular：选中用「白字 + accent 底」，未选中用「灰字 + 浅灰底」，宽度不随选中态变化
 struct PillButtonStyle: ButtonStyle {
     let isSelected: Bool
+    /// fillsWidth=true 时撑满父容器（过滤胶囊等宽）；false 时贴内容宽度（空状态小按钮）
+    var fillsWidth = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+            .font(.system(size: 11, weight: .regular))
             .foregroundColor(isSelected ? .white : .white.opacity(0.5))
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, fillsWidth ? 0 : 10)
+            .padding(.vertical, 4)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
             .background(
                 RoundedRectangle(cornerRadius: 12)
                     .fill(isSelected ? Color.accentColor : Color.white.opacity(0.06))
             )
             .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .animation(.easeOut(duration: 0.1), value: isSelected)
+            .animation(.easeOut(duration: 0.12), value: isSelected)
     }
 }
 

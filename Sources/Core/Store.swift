@@ -30,6 +30,7 @@ final class Store {
         try exec("PRAGMA synchronous=NORMAL;")
         // 多进程/多实例写等待：SQLITE_BUSY 时最多等 3s 而不是立即报错
         try exec("PRAGMA busy_timeout = 3000;")
+        // 注意：exec() 每调用只执行第一条语句，建表/索引必须逐条执行
         try exec("""
         CREATE TABLE IF NOT EXISTS items(
             id TEXT PRIMARY KEY,
@@ -46,10 +47,10 @@ final class Store {
             created_at REAL NOT NULL,
             pinned INTEGER NOT NULL DEFAULT 0
         );
-        CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_items_kind ON items(kind);
-        CREATE INDEX IF NOT EXISTS idx_items_kind_created ON items(kind, created_at DESC);
         """)
+        try exec("CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at DESC);")
+        try exec("CREATE INDEX IF NOT EXISTS idx_items_kind ON items(kind);")
+        try exec("CREATE INDEX IF NOT EXISTS idx_items_kind_created ON items(kind, created_at DESC);")
         try runMigrations()
     }
 
@@ -62,7 +63,24 @@ final class Store {
             version = 1
         }
         if version < 2 {
-            // 预留：v2（如敏感内容标记列、FTS 外键等）在此追加迁移
+            // v2：FTS5 全文搜索（trigram tokenizer，大小写不敏感，≥3 字符子串匹配）
+            try exec("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+                text, ocr_text, name, tokenize='trigram case_sensitive 0'
+            );
+            """)
+            try createFtsTriggers()
+            try executFtsRebuild()
+            try exec("PRAGMA user_version = 2;")
+            version = 2
+        }
+        if version < 3 {
+            // v3：补偿早期版本 exec() 多语句缺陷——只创建了 INSERT 触发器、UPDATE/DELETE 触发器与
+            // 索引缺失；全量重建触发器并回填，保证任何历史库状态收敛到一致
+            try createFtsTriggers()
+            try executFtsRebuild()
+            try exec("PRAGMA user_version = 3;")
+            version = 3
         }
     }
 
@@ -73,6 +91,34 @@ final class Store {
         var v = 0
         if sqlite3_step(stmt) == SQLITE_ROW { v = Int(sqlite3_column_int64(stmt, 0)) }
         return v
+    }
+
+    /// 创建 FTS 增量同步触发器（每条单独 exec，避免多语句只执行第一条）
+    private func createFtsTriggers() throws {
+        try exec("""
+        CREATE TRIGGER IF NOT EXISTS items_fts_ai AFTER INSERT ON items BEGIN
+            INSERT INTO items_fts(rowid, text, ocr_text, name)
+            VALUES (new.rowid, new.text, new.ocr_text, new.name);
+        END;
+        """)
+        try exec("""
+        CREATE TRIGGER IF NOT EXISTS items_fts_ad AFTER DELETE ON items BEGIN
+            DELETE FROM items_fts WHERE rowid = old.rowid;
+        END;
+        """)
+        try exec("""
+        CREATE TRIGGER IF NOT EXISTS items_fts_au AFTER UPDATE OF text, ocr_text, name ON items BEGIN
+            DELETE FROM items_fts WHERE rowid = old.rowid;
+            INSERT INTO items_fts(rowid, text, ocr_text, name)
+            VALUES (new.rowid, new.text, new.ocr_text, new.name);
+        END;
+        """)
+    }
+
+    /// 全量重建 FTS 索引（清空后从 items 回填；UPDATE/DELETE 触发器未就绪的库也必须收敛）
+    private func executFtsRebuild() throws {
+        try exec("DELETE FROM items_fts;")
+        try exec("INSERT INTO items_fts(rowid, text, ocr_text, name) SELECT rowid, text, ocr_text, name FROM items;")
     }
 
     deinit {
@@ -139,9 +185,16 @@ final class Store {
             var sql = "SELECT * FROM items WHERE 1=1"
             var binds: [BindValue] = []
             if !q.isEmpty {
-                let escaped = escapeLike(q)
-                sql += " AND (text LIKE ?1 ESCAPE '!' OR ocr_text LIKE ?1 ESCAPE '!' OR name LIKE ?1 ESCAPE '!')"
-                binds.append(.text("%" + escaped + "%"))
+                // ≥3 字符走 FTS5（trigram 子串匹配、大小写不敏感、索引加速）；
+                // 1-2 字符 trigram 无法索引（最小 3 字符），回退 LIKE（保留通配符转义语义）
+                if q.count >= 3 {
+                    sql += " AND rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?1)"
+                    binds.append(.text(Self.escapeFtsQuery(q)))
+                } else {
+                    let escaped = escapeLike(q)
+                    sql += " AND (text LIKE ?1 ESCAPE '!' OR ocr_text LIKE ?1 ESCAPE '!' OR name LIKE ?1 ESCAPE '!')"
+                    binds.append(.text("%" + escaped + "%"))
+                }
             }
             switch filter {
             case .all: break
@@ -231,6 +284,7 @@ final class Store {
     func clearAll() throws {
         try queue.sync {
             try exec("DELETE FROM items")
+            try exec("DELETE FROM items_fts")   // 幂等：DELETE 触发器也会清，双保险
             try exec("VACUUM")
         }
     }
@@ -368,5 +422,11 @@ final class Store {
         s.replacingOccurrences(of: "!", with: "!!")
          .replacingOccurrences(of: "%", with: "!%")
          .replacingOccurrences(of: "_", with: "!_")
+    }
+
+    /// FTS5 MATCH 查询串转义：双引号包裹为一个字符串字面量，内部双引号双写；
+    /// trigram tokenizer 对查询做连续 3 字符子串匹配（大小写不敏感，由建表参数决定）
+    private static func escapeFtsQuery(_ s: String) -> String {
+        "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

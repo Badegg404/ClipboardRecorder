@@ -130,70 +130,55 @@ struct SettingsView: View {
         Text(s).font(.headline)
     }
 
+    /// 自动清理：两个维度彼此独立、可同时生效；收藏（固定）项永不清理
     private var cleanupSection: some View {
-        let mode = cleanupMode
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("超过上限的内容会被自动删除；收藏（固定）项永不清理。")
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("两个维度彼此独立、可同时生效；收藏（固定）项永不清理。")
                 .font(.caption).foregroundColor(.secondary)
 
-            Picker("清理方式", selection: Binding(get: { mode }, set: { setCleanupMode($0) })) {
-                Text("不自动清理").tag(0)
-                Text("按时间清理").tag(1)
-                Text("按次数清理").tag(2)
-            }
-            .pickerStyle(RadioGroupPickerStyle())
-
-            if mode == 1 {
+            // 维度一：按时间
+            VStack(alignment: .leading, spacing: 6) {
+                Text("按时间清理").font(.system(size: 12, weight: .semibold))
                 HStack {
-                    Text("保留最近").frame(width: 60, alignment: .leading)
                     Picker("", selection: dayPickerBinding()) {
                         ForEach(Self.dayOptions, id: \.0) { opt in Text(opt.1).tag(opt.0) }
-                        Text("自定义…").tag(-1)
+                        Text("自定义天数…").tag(-1)
                     }
-                    .pickerStyle(MenuPickerStyle()).labelsHidden().frame(width: 130)
-                    TextField("自定义天数", text: customDaysText)
-                        .frame(width: 120)
-                }
-            } else if mode == 2 {
-                HStack {
-                    Text("保留最近").frame(width: 60, alignment: .leading)
-                    Picker("", selection: countPickerBinding()) {
-                        ForEach(Self.countOptions, id: \.0) { opt in Text(opt.1).tag(opt.0) }
-                        Text("自定义…").tag(-1)
+                    .pickerStyle(MenuPickerStyle()).labelsHidden().frame(width: 160)
+                    if dayPickerBinding().wrappedValue == -1 {
+                        TextField("天数", text: customDaysText).frame(width: 90)
+                        Text("天").font(.caption).foregroundColor(.secondary)
                     }
-                    .pickerStyle(MenuPickerStyle()).labelsHidden().frame(width: 130)
-                    TextField("自定义条数", text: customCountText)
-                        .frame(width: 120)
+                    Spacer()
                 }
             }
-        }
-    }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
 
-    /// 当前清理模式：0=不清理，1=按时间，2=按次数
-    private var cleanupMode: Int {
-        if settings.retentionDays > 0 { return 1 }
-        if settings.retentionCount > 0 { return 2 }
-        return 0
-    }
-
-    private func setCleanupMode(_ mode: Int) {
-        switch mode {
-        case 0:
-            settings.retentionDays = 0
-            settings.retentionCount = 0
-        case 1:
-            settings.retentionCount = 0
-            settings.retentionDays = 30
-        case 2:
-            settings.retentionDays = 0
-            settings.retentionCount = 50
-        default: break
+            // 维度二：按条数
+            VStack(alignment: .leading, spacing: 6) {
+                Text("按条数清理").font(.system(size: 12, weight: .semibold))
+                HStack {
+                    Picker("", selection: countPickerBinding()) {
+                        ForEach(Self.countOptions, id: \.0) { opt in Text(opt.1).tag(opt.0) }
+                        Text("自定义条数…").tag(-1)
+                    }
+                    .pickerStyle(MenuPickerStyle()).labelsHidden().frame(width: 160)
+                    if countPickerBinding().wrappedValue == -1 {
+                        TextField("条数", text: customCountText).frame(width: 90)
+                        Text("条").font(.caption).foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
         }
     }
 
     private var customDaysText: Binding<String> {
         Binding(get: {
-            settings.retentionDays == 0 && !Self.dayOptions.contains(where: { $0.0 == 0 } ) ? "" : String(settings.retentionDays)
+            settings.retentionDays > 0 ? String(settings.retentionDays) : ""
         }, set: { v in
             let trimmed = v.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { settings.retentionDays = 0 }
@@ -202,7 +187,9 @@ struct SettingsView: View {
     }
 
     private var customCountText: Binding<String> {
-        Binding(get: { String(settings.retentionCount) }, set: { v in
+        Binding(get: {
+            settings.retentionCount > 0 ? String(settings.retentionCount) : ""
+        }, set: { v in
             let trimmed = v.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { settings.retentionCount = 0 }
             else if let n = Int(trimmed), n >= 0, n <= 100000 { settings.retentionCount = n }
@@ -324,8 +311,12 @@ struct SettingsView: View {
                     else { LoginItem.disable() }
                 }
             )).toggleStyle(CheckboxToggleStyle())
-            Toggle("图片自动 OCR（提取文字用于搜索）", isOn: $settings.autoOCR)
+            Toggle("图片自动 OCR（提取文字作为标题并可搜索）", isOn: $settings.autoOCR)
                 .toggleStyle(CheckboxToggleStyle())
+            if settings.autoOCR {
+                Text("开启后新捕获的图片会自动识别文字；大图识别较耗时，也可在图右键或全屏查看器中手动识别。")
+                    .font(.caption).foregroundColor(.secondary)
+            }
             Toggle("启动时自动检查更新", isOn: $settings.autoCheckUpdates)
                 .toggleStyle(CheckboxToggleStyle())
             Button("清空全部历史…") {

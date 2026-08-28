@@ -10,6 +10,19 @@ final class ImagePreviewModel: ObservableObject {
     @Published var dismissing = false
     @Published var scale: CGFloat = 1.0
     @Published var offset: CGSize = .zero
+    /// OCR 状态：idle 未识别 / working 识别中 / done(文本) 已识别
+    @Published var ocrState: OCRPreviewState = .idle
+
+    /// 来源条目（全屏查看器提供 OCR 上下文：识别/复制）
+    var item: ClipboardItem?
+    /// 异步提词请求：completion 在主线程回传文本（nil = 无文字）
+    var onOCRRequest: ((ClipboardItem, @escaping (String?) -> Void) -> Void)?
+    /// 复制提取文字
+    var onCopyOCR: ((ClipboardItem) -> Void)?
+
+    enum OCRPreviewState: Equatable {
+        case idle, working, done(String)
+    }
 
     /// 手势过程状态
     var dragging = false
@@ -31,6 +44,27 @@ final class ImagePreviewModel: ObservableObject {
         }
         self.imageSize = sz
         self.onClose = onClose
+    }
+
+    func startOCR() {
+        guard let it = item, let onReq = onOCRRequest else { return }
+        if case .done = ocrState { return }                    // 已在识别完成态
+        if !it.ocrText.isEmpty {                               // 已提过词：直接展示
+            ocrState = .done(it.ocrText)
+            return
+        }
+        guard case .idle = ocrState else { return }
+        ocrState = .working
+        onReq(it) { [weak self] text in
+            guard let self = self else { return }
+            if let t = text, !t.isEmpty { self.ocrState = .done(t) }
+            else { self.ocrState = .idle }
+        }
+    }
+
+    func copyOCR() {
+        guard case .done(let t) = ocrState, !t.isEmpty, let it = item else { return }
+        onCopyOCR?(it)
     }
 
     static func clampScale(_ s: CGFloat) -> CGFloat { min(max(s, 0.15), 8.0) }
@@ -128,6 +162,37 @@ struct ImagePreviewView: View {
                     .gesture(magnifyGesture(in: geo.size))
                     .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.18)) { model.toggleZoom(in: geo.size) } }
                     .onTapGesture(count: 1) { model.onClose() }
+
+                // OCR 工具条：识别文字 / 复制文字（微信式查看场景下的提词入口）
+                if model.item != nil {
+                    VStack(spacing: 8) {
+                        if case .working = model.ocrState {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("识别中…").font(.system(size: 11)).foregroundColor(.white.opacity(0.7))
+                            }
+                        } else if case .done(let t) = model.ocrState, !t.isEmpty {
+                            VStack(spacing: 6) {
+                                Text("识别文字：\(String(t.replacingOccurrences(of: "\n", with: " ").prefix(36)))…")
+                                    .font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                                    .lineLimit(1).truncationMode(.tail)
+                                HStack(spacing: 8) {
+                                    Button("复制文字") { model.copyOCR() }
+                                    Button("重新识别") { model.ocrState = .idle; model.startOCR() }
+                                }
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Button("识别图片中的文字") { model.startOCR() }
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))
+                    .padding(.bottom, 18)
+                    .allowsHitTesting(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
 
                 // 短暂操作提示
                 if showHint {

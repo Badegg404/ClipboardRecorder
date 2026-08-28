@@ -196,9 +196,20 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     /// 双击缩略图 → 全屏查看（独立窗口盖满当前屏幕，点击/Esc/手势关闭）
-    func showImagePreview(_ image: NSImage) {
-        guard let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+    /// 传入来源条目以提供 OCR 提词上下文（查看器内可直接识别/复制文字）
+    func showImagePreview(_ item: ClipboardItem) {
+        guard let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first,
+              let data = item.imageData,
+              let image = NSImage(data: data) else { return }
         let model = ImagePreviewModel(image: image, onClose: { [weak self] in self?.closeImagePreview() })
+        model.item = item
+        model.onOCRRequest = { [weak self] it, completion in
+            guard let self = self else { return }
+            self.ocrImage(it, toastResult: false) { text in
+                DispatchQueue.main.async { completion(text) }
+            }
+        }
+        model.onCopyOCR = { [weak self] it in self?.copyOCRText(it) }
         previewModel = model
 
         if previewWindow == nil {
@@ -439,34 +450,78 @@ final class PanelController: NSObject, NSWindowDelegate {
         pinItem(item)
     }
 
-    func ocrImage(_ item: ClipboardItem) {
-        guard item.kind == .image else { return }
+    /// 图片 OCR：后台提词 → 入库 → 刷新。completion 在主线程回传提取文本（nil = 无文字/失败）。
+    /// toastResult=true 用于右键/⌘O（弹 toast 反馈）；全屏查看器传 false，由查看器 UI 自行反馈
+    func ocrImage(_ item: ClipboardItem, toastResult: Bool = true,
+                  completion: ((String?) -> Void)? = nil) {
+        guard item.kind == .image else { completion?(nil); return }
         guard let data = item.imageData else {
-            showToast("暂无图片数据，无法识别")
+            if toastResult { showToast("暂无图片数据，无法识别") }
+            completion?(nil)
             return
         }
         if !item.ocrText.isEmpty {
-            showToast(item.ocrText.replacingOccurrences(of: "\n", with: " ").prefix(60) + "…（已提取，⌘O 重新识别）")
+            if toastResult {
+                showToast(item.ocrText.replacingOccurrences(of: "\n", with: " ").prefix(60) + "…（已提取，⌘O 重新识别）")
+            }
+            completion?(item.ocrText)
             return
         }
-        showToast("OCR 提取中…")
+        if toastResult { showToast("OCR 提取中…") }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let text = OCR.recognizeText(in: data)
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self else { completion?(nil); return }
                 if let t = text, !t.isEmpty {
                     try? self.store.setOCR(id: item.id, text: t)
                     self.reload()
-                    self.showToast("已提取 \(t.components(separatedBy: .newlines).count) 行，可搜索")
+                    if toastResult { self.showToast("已提取 \(t.components(separatedBy: .newlines).count) 行") }
+                    completion?(t)
                 } else {
-                    self.showToast("未识别到文字")
+                    if toastResult { self.showToast("未识别到文字") }
+                    completion?(nil)
                 }
             }
         }
     }
+
+    /// 手动 OCR：单选一张，或多选模式下对选中图片批量提词
     private func ocrSelected() {
-        guard let item = selectedItem() else { return }
-        ocrImage(item)
+        let images: [ClipboardItem]
+        if model.multiMode && !model.multiSelected.isEmpty {
+            images = model.items.filter { model.multiSelected.contains($0.id) && $0.kind == .image }
+        } else if let item = selectedItem() {
+            images = item.kind == .image ? [item] : []
+        } else { return }
+        guard !images.isEmpty else {
+            showToast("请先选中图片条目")
+            return
+        }
+        if images.count > 1 { showToast("正在批量识别 \(images.count) 张图片…") }
+        var done = 0
+        var recognized = 0
+        for item in images {
+            ocrImage(item, toastResult: images.count == 1) { t in
+                done += 1
+                if t != nil { recognized += 1 }
+                if done == images.count && images.count > 1 {
+                    self.showToast("批量识别完成：\(recognized)/\(images.count) 张提取到文字")
+                }
+            }
+        }
+    }
+
+    /// 复制 OCR 提取的文字（右键菜单 / 全屏查看器）
+    func copyOCRText(_ item: ClipboardItem) {
+        let text = item.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            showToast("该图片尚未提取文字")
+            return
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        showToast("已复制提取文字（\(text.components(separatedBy: .newlines).count) 行）")
     }
 
     func ignoreSource(_ item: ClipboardItem) {

@@ -79,7 +79,7 @@ struct ItemRowView: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 32, height: 32)
                     .cornerRadius(5)
-                    .onTapGesture(count: 2) { controller?.showImagePreview(nsImg) }
+                    .onTapGesture(count: 2) { controller?.showImagePreview(item) }
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 6)
@@ -167,6 +167,9 @@ struct ItemRowView: View {
         Button("重命名…（⌘R）") { controller?.renameItem(item) }
         if item.kind == .image {
             Button("OCR 提取文字（⌘O）") { controller?.ocrImage(item) }
+            if !item.ocrText.isEmpty {
+                Button("复制提取文字") { controller?.copyOCRText(item) }
+            }
         }
         if !item.sourceBundle.isEmpty {
             Divider()

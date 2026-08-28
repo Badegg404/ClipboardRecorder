@@ -26,7 +26,11 @@ struct ClipboardItem: Identifiable, Equatable {
         if !name.isEmpty { return name }
         switch kind {
         case .text, .link: return text
-        case .image: return ocrText.isEmpty ? "图片" : ocrText
+        case .image:
+            if !ocrText.isEmpty { return ocrText }
+            // 未识别：显示尺寸，提示用户「这张图有内容可提」
+            if imageWidth > 0 && imageHeight > 0 { return "图片 \(imageWidth)×\(imageHeight)" }
+            return "图片"
         }
     }
     var previewText: String {

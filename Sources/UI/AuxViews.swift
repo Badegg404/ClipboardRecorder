@@ -105,12 +105,17 @@ struct SettingsView: View {
                     Divider()
                 }
                 Group {
+                    sectionTitle("外观")
+                    appearanceSection
+                    Divider()
                     sectionTitle("记录")
                     recordingSection
                     Divider()
                     sectionTitle("更新")
                     updateSection
                     Divider()
+                }
+                Group {
                     sectionTitle("关于")
                     aboutSection
                     Spacer(minLength: 12)
@@ -293,6 +298,21 @@ struct SettingsView: View {
     }
     private func addIgnore(_ b: String) {
         if !settings.ignoreApps.contains(b) { settings.ignoreApps.append(b) }
+    }
+
+    /// 面板外观：深色固定（悬浮窗观感）或跟随系统深浅色
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("面板外观", selection: $settings.panelAppearance) {
+                Text("深色固定（默认）").tag(0)
+                Text("跟随系统").tag(1)
+            }
+            .pickerStyle(RadioGroupPickerStyle())
+            if settings.panelAppearance == 1 {
+                Text("系统为浅色外观时面板将使用浅色配色；深色时自动保持深色。")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+        }
     }
 
     private var recordingSection: some View {

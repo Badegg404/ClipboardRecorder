@@ -133,6 +133,7 @@ func suiteSettingsRoundtrip() throws {
     s1.ignoreApps = ["com.a", "com.b"]
     s1.autoOCR = true
     s1.autoCheckUpdates = false
+    s1.panelAppearance = 1
 
     let s2 = Settings(defaults: UserDefaults(suiteName: name)!)
     try assertEqual(s2.retentionDays, 7)
@@ -144,6 +145,7 @@ func suiteSettingsRoundtrip() throws {
     try assertEqual(s2.ignoreApps, ["com.a", "com.b"])
     try assertEqual(s2.autoOCR, true)
     try assertEqual(s2.autoCheckUpdates, false)
+    try assertEqual(s2.panelAppearance, 1, "面板外观持久化")
     try assertEqual(s2.isIgnored(bundle: "COM.A"), true, "忽略匹配大小写不敏感")
     try assertEqual(s2.isIgnored(bundle: "com.c"), false)
     UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)

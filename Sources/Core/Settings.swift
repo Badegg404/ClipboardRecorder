@@ -19,6 +19,7 @@ final class Settings: ObservableObject {
         static let hasLaunchedBefore = "hasLaunchedBefore"
         static let launchAtLogin = "launchAtLogin"
         static let sensitiveSkip = "sensitiveSkip"
+        static let panelAppearance = "panelAppearance"
     }
 
     static let defaultUpdateURL =
@@ -50,6 +51,8 @@ final class Settings: ObservableObject {
     @Published var launchAtLogin: Bool { didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
     // 敏感内容保护：复制内容命中敏感模式时跳过不记录
     @Published var sensitiveSkip: Bool { didSet { defaults.set(sensitiveSkip, forKey: Keys.sensitiveSkip) } }
+    // 面板外观：0 = 深色固定（默认，悬浮窗深色观感），1 = 跟随系统深浅色
+    @Published var panelAppearance: Int { didSet { defaults.set(panelAppearance, forKey: Keys.panelAppearance) } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -67,6 +70,7 @@ final class Settings: ObservableObject {
             Keys.hasLaunchedBefore: false,
             Keys.launchAtLogin: false,
             Keys.sensitiveSkip: false,
+            Keys.panelAppearance: 0,
         ])
         retentionDays = defaults.integer(forKey: Keys.retentionDays)
         retentionCount = defaults.integer(forKey: Keys.retentionCount)
@@ -81,6 +85,7 @@ final class Settings: ObservableObject {
         hasLaunchedBefore = defaults.bool(forKey: Keys.hasLaunchedBefore)
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
         sensitiveSkip = defaults.bool(forKey: Keys.sensitiveSkip)
+        panelAppearance = defaults.integer(forKey: Keys.panelAppearance)
     }
 
     func isIgnored(bundle: String) -> Bool {

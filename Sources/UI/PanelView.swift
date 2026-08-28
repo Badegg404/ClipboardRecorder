@@ -30,7 +30,7 @@ struct SearchField: NSViewRepresentable {
         field.isBordered = false
         field.drawsBackground = false
         field.font = NSFont.systemFont(ofSize: 13)
-        field.textColor = NSColor.white
+        field.textColor = NSColor.labelColor
         field.placeholderString = "搜索…"
         field.focusRingType = .none
         field.delegate = context.coordinator
@@ -94,18 +94,18 @@ struct ItemRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.displayName)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                     .lineLimit(compact ? 1 : 2)
                     .truncationMode(.tail)
                 if !compact {
                     HStack(spacing: 5) {
                         Text(item.sourceApp.isEmpty ? "未知来源" : item.sourceApp)
                             .font(.system(size: 10.5))
-                            .foregroundColor(.white.opacity(0.45))
-                        Circle().fill(Color.white.opacity(0.2)).frame(width: 3, height: 3)
+                            .foregroundColor(.primary.opacity(0.45))
+                        Circle().fill(Color.primary.opacity(0.2)).frame(width: 3, height: 3)
                         Text(relativeTime(item.createdAt))
                             .font(.system(size: 10.5))
-                            .foregroundColor(.white.opacity(0.45))
+                            .foregroundColor(.primary.opacity(0.45))
                         if item.pinned {
                             Image(systemName: "pin.fill")
                                 .font(.system(size: 8))
@@ -120,12 +120,12 @@ struct ItemRowView: View {
             if index < 9 && !compact {
                 Text(String(index + 1))
                     .font(.system(size: 10, weight: .light, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.2))
+                    .foregroundColor(.primary.opacity(0.2))
             }
             if multiMode {
                 Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 14))
-                    .foregroundColor(isMultiSelected ? .accentColor : .white.opacity(0.25))
+                    .foregroundColor(isMultiSelected ? .accentColor : .primary.opacity(0.25))
             }
         }
         .padding(.horizontal, 10)
@@ -134,7 +134,7 @@ struct ItemRowView: View {
             RoundedRectangle(cornerRadius: 9)
                 .fill(isSelected
                     ? Color.accentColor.opacity(0.2)
-                    : (isHovered ? Color.white.opacity(0.05) : Color.clear))
+                    : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9)
@@ -185,7 +185,7 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().background(Color.white.opacity(0.08))
+            Divider().background(Color.primary.opacity(0.08))
             if model.paused {
                 HStack {
                     Image(systemName: "pause.circle.fill")
@@ -193,7 +193,7 @@ struct PanelView: View {
                     Text("已暂停记录 — ⌘T 恢复")
                         .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
                 .background(Color.orange.opacity(0.85))
@@ -203,7 +203,7 @@ struct PanelView: View {
             } else {
                 list
             }
-            Divider().background(Color.white.opacity(0.08))
+            Divider().background(Color.primary.opacity(0.08))
             footer
         }
         .overlay(
@@ -243,11 +243,11 @@ struct PanelView: View {
         return VStack(spacing: 10) {
             Image(systemName: hasQuery || hasOtherFilter ? "magnifyingglass" : "tray")
                 .font(.system(size: 28))
-                .foregroundColor(.white.opacity(0.2))
+                .foregroundColor(.primary.opacity(0.2))
             if hasQuery {
                 Text("未找到与「\(model.query)」匹配的记录")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white.opacity(0.5))
+                    .foregroundColor(.primary.opacity(0.5))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Button("清除搜索") { controller?.clearSearch() }
@@ -255,16 +255,16 @@ struct PanelView: View {
             } else if hasOtherFilter {
                 Text("当前过滤条件下暂无记录")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white.opacity(0.5))
+                    .foregroundColor(.primary.opacity(0.5))
                 Button("查看全部") { controller?.setFilter(.all) }
                     .buttonStyle(PillButtonStyle(isSelected: false))
             } else {
                 Text("暂无记录")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white.opacity(0.5))
+                    .foregroundColor(.primary.opacity(0.5))
                 Text("复制文本、链接或图片后自动出现")
                     .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.3))
+                    .foregroundColor(.primary.opacity(0.3))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -301,7 +301,7 @@ struct PanelView: View {
                 Text("\(model.items.count) 项")
                     .font(.system(size: 11, weight: .medium))
             }
-            .foregroundColor(.white.opacity(0.4))
+            .foregroundColor(.primary.opacity(0.4))
 
             Spacer()
 
@@ -331,13 +331,13 @@ struct PillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 11, weight: .regular))
-            .foregroundColor(isSelected ? .white : .white.opacity(0.5))
+            .foregroundColor(isSelected ? .primary : .primary.opacity(0.5))
             .padding(.horizontal, fillsWidth ? 0 : 10)
             .padding(.vertical, 4)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .background(
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(isSelected ? Color.accentColor : Color.white.opacity(0.06))
+                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.06))
             )
             .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
             .animation(.easeOut(duration: 0.12), value: isSelected)
@@ -349,7 +349,7 @@ struct FooterButton: View {
     let icon: String
     let tip: String
     let action: () -> Void
-    var tint: Color = .white
+    var tint: Color = .primary
 
     @State private var hovered = false
 

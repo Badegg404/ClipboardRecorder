@@ -77,6 +77,17 @@ final class PanelController: NSObject, NSWindowDelegate {
         hosting.layer?.masksToBounds = true
         panel.contentView = hosting
         panel.setContentSize(NSSize(width: 380, height: 560))
+        applyAppearance()
+    }
+
+    /// 应用面板外观：深色固定（darkAqua + 深灰底）或跟随系统（nil + 系统底色）；
+    /// 内容颜色由 SwiftUI 语义色（Color.primary 等）随外观自动切换
+    private func applyAppearance() {
+        let dark = settings.panelAppearance == 0
+        panel.appearance = dark ? NSAppearance(named: .darkAqua) : nil
+        panel.backgroundColor = dark
+            ? NSColor(calibratedWhite: 0.12, alpha: 1)
+            : NSColor.windowBackgroundColor
     }
 
     private func setUpMonitors() {
@@ -97,6 +108,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func show() {
         previousApp = NSWorkspace.shared.frontmostApplication
+        applyAppearance()   // 每次打开面板同步外观设置
         reload()
         positionPanel()
         panel.makeKeyAndOrderFront(nil)

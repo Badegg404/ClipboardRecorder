@@ -22,7 +22,7 @@ final class Settings: ObservableObject {
     }
 
     static let defaultUpdateURL =
-        "https://raw.githubusercontent.com/YOUR-NAME/ClipboardRecorder/main/appcast.json"
+        "https://raw.githubusercontent.com/Badegg404/ClipboardRecorder/main/appcast.json"
 
     private let defaults: UserDefaults
 

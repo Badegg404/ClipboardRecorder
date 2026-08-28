@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.0.0/ClipboardRecorder-1.0.0.zip",
+  "sha256": "2bd8920bb39d1ff844d69adcb7576fd3b26808cf414f8799e1cba11b1755d636",
+  "notes": "V1.0 发布：全屏图片查看器、搜索/键盘修复、隐私加固（数据权限 0700/600）、敏感内容跳过、热键冲突提示、单实例保护。",
+  "minOS": "13.0"
+}

@@ -13,7 +13,8 @@ mkdir -p "$(dirname "$BIN")" "$APP/Contents/Resources" "$MC"
 echo "== 编译（swiftc + macOS SDK） =="
 SOURCES=()
 while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$ROOT/Sources" -name '*.swift')
-swiftc -module-cache-path "$MC" "${SOURCES[@]}" -o "$BIN"
+# 显式指定 deployment target（macOS 13+），避免 SDK 默认目标导致老系统运行崩溃
+swiftc -module-cache-path "$MC" -target arm64-apple-macos13.0 "${SOURCES[@]}" -o "$BIN"
 
 echo "== 写 Info.plist =="
 cat > "$APP/Contents/Info.plist" <<'PLIST'

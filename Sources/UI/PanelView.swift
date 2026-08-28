@@ -236,17 +236,36 @@ struct PanelView: View {
         .padding(.horizontal, 12).padding(.vertical, 10)
     }
 
+    /// 三态空状态：无数据 / 搜索无结果 / 过滤无结果（各自给出可执行的下一步）
     private var emptyView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "tray")
+        let hasQuery = !model.query.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasOtherFilter = model.kindFilter != .all
+        return VStack(spacing: 10) {
+            Image(systemName: hasQuery || hasOtherFilter ? "magnifyingglass" : "tray")
                 .font(.system(size: 28))
                 .foregroundColor(.white.opacity(0.2))
-            Text("暂无记录")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.white.opacity(0.5))
-            Text("复制文本、链接或图片后自动出现")
-                .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.3))
+            if hasQuery {
+                Text("未找到与「\(model.query)」匹配的记录")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.5))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Button("清除搜索") { controller?.clearSearch() }
+                    .buttonStyle(PillButtonStyle(isSelected: false))
+            } else if hasOtherFilter {
+                Text("当前过滤条件下暂无记录")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.5))
+                Button("查看全部") { controller?.setFilter(.all) }
+                    .buttonStyle(PillButtonStyle(isSelected: false))
+            } else {
+                Text("暂无记录")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.5))
+                Text("复制文本、链接或图片后自动出现")
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.3))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(40)

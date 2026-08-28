@@ -28,6 +28,8 @@ final class Store {
         db = h
         try exec("PRAGMA journal_mode=WAL;")
         try exec("PRAGMA synchronous=NORMAL;")
+        // 多进程/多实例写等待：SQLITE_BUSY 时最多等 3s 而不是立即报错
+        try exec("PRAGMA busy_timeout = 3000;")
         try exec("""
         CREATE TABLE IF NOT EXISTS items(
             id TEXT PRIMARY KEY,
@@ -48,6 +50,29 @@ final class Store {
         CREATE INDEX IF NOT EXISTS idx_items_kind ON items(kind);
         CREATE INDEX IF NOT EXISTS idx_items_kind_created ON items(kind, created_at DESC);
         """)
+        try runMigrations()
+    }
+
+    /// 版本化迁移：以 PRAGMA user_version 记录 schema 版本，未来改表结构在此按序追加
+    private func runMigrations() throws {
+        var version = currentSchemaVersion()
+        if version < 1 {
+            // v1 = 初始表结构（上方 CREATE 已覆盖），标记版本即可
+            try exec("PRAGMA user_version = 1;")
+            version = 1
+        }
+        if version < 2 {
+            // 预留：v2（如敏感内容标记列、FTS 外键等）在此追加迁移
+        }
+    }
+
+    private func currentSchemaVersion() -> Int {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+        defer { sqlite3_finalize(stmt) }
+        var v = 0
+        if sqlite3_step(stmt) == SQLITE_ROW { v = Int(sqlite3_column_int64(stmt, 0)) }
+        return v
     }
 
     deinit {

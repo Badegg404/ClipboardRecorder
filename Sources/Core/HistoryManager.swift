@@ -15,6 +15,8 @@ final class HistoryManager {
     func consider(_ snap: PasteboardSnapshot, sourceApp: String?, sourceBundle: String?) -> ClipboardItem? {
         if settings.paused { return nil }
         if let bundle = sourceBundle, settings.isIgnored(bundle: bundle) { return nil }
+        // 敏感内容保护：命中私钥/密钥/卡号等模式时跳过记录
+        if settings.sensitiveSkip, let t = snap.text, isSensitiveText(t) { return nil }
         guard let item = makeItem(from: snap, sourceApp: sourceApp, sourceBundle: sourceBundle) else { return nil }
 
         guard let stored = try? store.add(item) else { return nil }

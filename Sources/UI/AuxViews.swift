@@ -81,6 +81,8 @@ struct SettingsView: View {
     let onCheckUpdates: () -> Void
     let onClearHistory: () -> Void
     let onRequestAccessibility: () -> Void
+    /// 当前热键是否注册成功（冲突时提示用户换键）
+    let hotkeyOK: Bool
     @State private var recordingHotkey = false
 
     static let dayOptions: [(Int, String)] = [(0, "不限"), (1, "1 天"), (7, "7 天"), (30, "30 天"),
@@ -229,6 +231,10 @@ struct SettingsView: View {
                 }
                 .controlSize(.small)
             }
+            if !hotkeyOK {
+                Text("⚠️ 热键当前无法注册（可能被其他应用占用），录制新组合后自动重试。")
+                    .font(.caption).foregroundColor(.red)
+            }
             HotkeyRecorder(settings: settings, recording: $recordingHotkey)
                 .frame(width: 0, height: 0)
             Toggle("有辅助功能权限时自动粘贴（模拟 ⌘V）", isOn: $settings.pasteSimulate)
@@ -266,6 +272,13 @@ struct SettingsView: View {
                 Button("Bitwarden（com.8bit.bitwarden）") { addIgnore("com.8bit.bitwarden") }
                 Button("Proton Pass（me.proton.pass）") { addIgnore("me.proton.pass") }
                 Button("KeepassXC（org.keepassxc.keepassxc）") { addIgnore("org.keepassxc.keepassxc") }
+            }
+            Divider()
+            Toggle("跳过常见敏感内容（私钥 / AWS 密钥 / 银行卡号 / 身份证号）", isOn: $settings.sensitiveSkip)
+                .toggleStyle(CheckboxToggleStyle())
+            if settings.sensitiveSkip {
+                Text("命中敏感模式的内容将不被记录。此开关仅影响之后复制的内容。")
+                    .font(.caption).foregroundColor(.secondary)
             }
         }
     }

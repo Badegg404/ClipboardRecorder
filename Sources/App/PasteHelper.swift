@@ -25,11 +25,6 @@ enum PasteHelper {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { postCmdV() }
     }
 
-    /// 仅写回剪贴板（无权限时的降级路径）
-    static func copyOnly(_ item: ClipboardItem, pasteboard: PasteboardProviding) {
-        pasteboard.write(item)
-    }
-
     /// 模拟 ⌘V（用于多选连续粘贴）
     static func postCmdV() {
         guard let src = CGEventSource(stateID: .hidSystemState) else { return }

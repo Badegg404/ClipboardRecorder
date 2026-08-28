@@ -18,6 +18,7 @@ final class Settings: ObservableObject {
         static let autoCheckUpdates = "autoCheckUpdates"
         static let hasLaunchedBefore = "hasLaunchedBefore"
         static let launchAtLogin = "launchAtLogin"
+        static let sensitiveSkip = "sensitiveSkip"
     }
 
     static let defaultUpdateURL =
@@ -47,6 +48,8 @@ final class Settings: ObservableObject {
     @Published var hasLaunchedBefore: Bool { didSet { defaults.set(hasLaunchedBefore, forKey: Keys.hasLaunchedBefore) } }
     // 登录项自启
     @Published var launchAtLogin: Bool { didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
+    // 敏感内容保护：复制内容命中敏感模式时跳过不记录
+    @Published var sensitiveSkip: Bool { didSet { defaults.set(sensitiveSkip, forKey: Keys.sensitiveSkip) } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -63,6 +66,7 @@ final class Settings: ObservableObject {
             Keys.autoCheckUpdates: true,
             Keys.hasLaunchedBefore: false,
             Keys.launchAtLogin: false,
+            Keys.sensitiveSkip: false,
         ])
         retentionDays = defaults.integer(forKey: Keys.retentionDays)
         retentionCount = defaults.integer(forKey: Keys.retentionCount)
@@ -76,6 +80,7 @@ final class Settings: ObservableObject {
         autoCheckUpdates = defaults.bool(forKey: Keys.autoCheckUpdates)
         hasLaunchedBefore = defaults.bool(forKey: Keys.hasLaunchedBefore)
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+        sensitiveSkip = defaults.bool(forKey: Keys.sensitiveSkip)
     }
 
     func isIgnored(bundle: String) -> Bool {

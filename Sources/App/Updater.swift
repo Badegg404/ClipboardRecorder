@@ -23,6 +23,18 @@ final class Updater {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
     }
 
+    /// 解析更新清单（纯函数，可单测）。sha256 为必填项：缺失视为无效清单（fail closed）
+    static func parseManifest(_ data: Data) -> Manifest? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let version = obj["version"] as? String,
+              let urlStr = obj["url"] as? String,
+              let url = URL(string: urlStr),
+              let sha = obj["sha256"] as? String, !sha.isEmpty else { return nil }
+        return Manifest(version: version, url: url, sha256: sha,
+                        notes: (obj["notes"] as? String) ?? "",
+                        minOS: (obj["minOS"] as? String) ?? "")
+    }
+
     /// 检查更新。completion 在主线程回调一段用户可见说明
     func check(force: Bool, completion: ((String) -> Void)?) {
         guard !busy else { return }
@@ -64,14 +76,7 @@ final class Updater {
     }
 
     private func parseManifest(_ data: Data) -> Manifest? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let version = obj["version"] as? String,
-              let urlStr = obj["url"] as? String,
-              let url = URL(string: urlStr) else { return nil }
-        return Manifest(version: version, url: url,
-                        sha256: (obj["sha256"] as? String) ?? "",
-                        notes: (obj["notes"] as? String) ?? "",
-                        minOS: (obj["minOS"] as? String) ?? "")
+        Self.parseManifest(data)
     }
 
     private func confirmAndInstall(_ m: Manifest) {

@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var updater: Updater!
     private var statusItem: NSStatusItem!
     private var statusMenu: NSMenu!
+    /// 全局热键注册是否成功（冲突/非法时失败，需提示用户）
+    private(set) var hotkeyOK = true
     private var settingsWindow: NSWindow?
     private var statsWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
@@ -24,7 +26,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 启动
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        // 单实例保护：剪贴板库为 SQLite 单写者模型，双实例会导致写入冲突
+        if ProcessInfo.processInfo.environment["CLIP_SKIP_SINGLE_INSTANCE"] != "1",
+           let bid = Bundle.main.bundleIdentifier,
+           let dupe = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
+               .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            let alert = NSAlert()
+            alert.messageText = "剪贴板记录器已在运行"
+            alert.informativeText = "请切换到已运行的实例（菜单栏图标）。"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
         do {
             store = try Store(path: dbPath)
         } catch {
@@ -35,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
+        // 数据文件权限收紧（目录 0700 / 文件 600）
+        secureDataDirectory(dataDir)
         history = HistoryManager(store: store, settings: settings)
         setupStatusItem()
         panel = PanelController(store: store, settings: settings, history: history,
@@ -47,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         monitor.start()
         installHotkey()
+        rebuildMenu()   // 反映热键注册状态（失败时菜单显示 ⚠️）
         observeSettingsChanges()
 
         updater = Updater(settings: settings)
@@ -104,7 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusMenu = NSMenu()
         statusMenu.delegate = self
         let hotkeyStr = hotkeyDisplayString(keyCode: settings.hotkeyKeyCode, flags: settings.hotkeyFlags)
-        statusMenu.addItem(withTitle: "打开剪贴板历史（\(hotkeyStr)）", action: #selector(openPanel), keyEquivalent: "")
+        let hotkeyTitle = hotkeyOK
+            ? "打开剪贴板历史（\(hotkeyStr)）"
+            : "打开剪贴板历史（\(hotkeyStr)）⚠️ 注册失败，请到设置重新录制"
+        statusMenu.addItem(withTitle: hotkeyTitle, action: #selector(openPanel), keyEquivalent: "")
         statusMenu.addItem(.separator())
         statusMenu.addItem(withTitle: "新建文本项（⌘N）", action: #selector(newText), keyEquivalent: "")
         let pauseItem = statusMenu.addItem(withTitle: "暂停记录", action: #selector(togglePause), keyEquivalent: "")
@@ -169,7 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                            self?.updater.check(force: true) { [weak self] msg in self?.showAlert(msg) }
                                        },
                                        onClearHistory: { [weak self] in self?.panel.clearHistory() },
-                                       onRequestAccessibility: { PasteHelper.requestAccessibility() })
+                                       onRequestAccessibility: { PasteHelper.requestAccessibility() },
+                                       hotkeyOK: hotkeyOK)
             win.contentView = NSHostingView(rootView: content)
             settingsWindow = win
         }
@@ -221,12 +243,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 热键与设置联动
 
-    func installHotkey() {
+    /// 注册全局热键；返回是否成功。失败（组合被占用等）时菜单/设置页会给出提示
+    @discardableResult
+    func installHotkey() -> Bool {
         Hotkey.uninstallAll()
-        _ = Hotkey.install(keyCode: UInt32(settings.hotkeyKeyCode),
-                           flags: settings.hotkeyFlags, id: 1) { [weak self] in
+        let ok = Hotkey.install(keyCode: UInt32(settings.hotkeyKeyCode),
+                                flags: settings.hotkeyFlags, id: 1) { [weak self] in
             self?.togglePanel()
         }
+        hotkeyOK = ok
+        if !ok {
+            panel.showToast("热键注册失败：与其他应用冲突，请到设置重新录制")
+        }
+        return ok
     }
 
     private func observeSettingsChanges() {

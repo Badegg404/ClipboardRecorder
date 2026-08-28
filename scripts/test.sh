@@ -30,6 +30,8 @@ while IFS= read -r f; do SUITES+=("$f"); done < <(find "$ROOT/Tests/Suites" -nam
 
 run_binary LogicTests \
   "${CORE[@]}" \
+  "$ROOT/Sources/Shared/Util.swift" \
+  "$ROOT/Sources/App/Updater.swift" \
   "$ROOT/Tests/Support.swift" \
   "${SUITES[@]}" \
   "$ROOT/Tests/Logic/main.swift"
@@ -42,17 +44,18 @@ run_binary SmokeTests \
   "$ROOT/Tests/Smoke/main.swift"
 
 echo ""
-echo "== App 启动冒烟（跑 3 秒不崩溃） =="
+echo "== App 启动冒烟（open + pgrep 存活 4 秒） =="
 if "$ROOT/scripts/build.sh" > /dev/null 2>&1; then
-  CLIP_NO_AUTOUPDATE=1 "$ROOT/build/ClipboardRecorder.app/Contents/MacOS/ClipboardRecorder" &
-  APP_PID=$!
-  sleep 3
-  if kill -0 "$APP_PID" 2>/dev/null; then
-    echo "  ✓ App 正常启动并保持运行"
-    kill "$APP_PID" 2>/dev/null
-    wait "$APP_PID" 2>/dev/null
+  # 先停掉可能已运行的实例（单实例保护），再以 open 方式启动（必须走 launchd，直跑二进制无窗口服务会退出）
+  killall ClipboardRecorder 2>/dev/null || true
+  sleep 1
+  CLIP_NO_AUTOUPDATE=1 CLIP_SKIP_SINGLE_INSTANCE=1 open "$ROOT/build/ClipboardRecorder.app"
+  sleep 4
+  if pgrep -x ClipboardRecorder > /dev/null 2>&1; then
+    echo "  ✓ App 正常启动并保持运行（open + pgrep）"
+    killall ClipboardRecorder 2>/dev/null || true
   else
-    echo "  ✗ App 启动后崩溃退出"
+    echo "  ✗ App 启动后未存活"
     FAIL=1
   fi
 else

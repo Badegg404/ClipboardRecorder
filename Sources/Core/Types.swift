@@ -71,6 +71,36 @@ struct StoreStats {
     var last7Days: [(day: String, count: Int)] = []
 }
 
+/// 高置信敏感内容检测（供「敏感内容保护」开关使用）：
+/// 命中私钥块 / AWS 密钥 / 银行卡号 / 美国 SSN 时返回 true，调用方跳过记录
+func isSensitiveText(_ s: String) -> Bool {
+    let lower = s.lowercased()
+    // PEM 私钥块（含换行变体）
+    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    if lower.contains("begin rsa private key")
+        || lower.contains("begin private key")
+        || lower.contains("begin openssh private key")
+        || lower.contains("begin ec private key")
+        || lower.contains("begin dsa private key")
+        || lower.contains("begin openpgp private key block") {
+        return true
+    }
+    // AWS 访问密钥：AKIA + 16 位大写字母数字
+    let awsPattern = "AKIA[0-9A-Z]{16}"
+    if s.range(of: awsPattern, options: .regularExpression) != nil { return true }
+    // 常见令牌前缀（GitHub 经典 PAT / Stripe 等）
+    if lower.contains("ghp_") || lower.contains("gho_") || lower.contains("ghu_") { return true }
+    // 银行卡号：连续「数字/空格/连字符」段中，纯数字位数 13–19 即视为敏感
+    let segments = trimmed.split { !($0.isNumber || $0 == " " || $0 == "-") }
+    for seg in segments {
+        let digits = seg.filter { $0.isNumber }
+        if digits.count >= 13 && digits.count <= 19 { return true }
+    }
+    // 美国 SSN：XXX-XX-XXXX（子串扫描，不锚定整串）
+    if trimmed.range(of: "[0-9]{3}-[0-9]{2}-[0-9]{4}", options: .regularExpression) != nil { return true }
+    return false
+}
+
 /// 判断字符串是 http(s) 链接
 func isLinkString(_ s: String) -> Bool {
     guard let u = URL(string: s), let scheme = u.scheme?.lowercased(),

@@ -164,6 +164,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         reload()
     }
 
+    /// 清空搜索词并刷新（Esc / 空状态按钮）
+    func clearSearch() {
+        model.query = ""
+        reload()
+    }
+
     func showToast(_ msg: String) {
         model.toast = msg
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -252,8 +258,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         case 36, 76:                                                  // 回车
             if cmd { pasteMultiSelected() } else { pastePrimary() }
             return nil
-        case 53:                                                      // Esc
-            if model.multiMode { model.multiMode = false; model.multiSelected.removeAll() }
+        case 53:                                                      // Esc：查看器 → 清搜索 → 退出多选 → 关面板
+            if isPreviewVisible { closeImagePreview() }
+            else if !model.query.isEmpty { clearSearch() }
+            else if model.multiMode { model.multiMode = false; model.multiSelected.removeAll() }
             else { hide() }
             return nil
         case 3:  if cmd { focusSearch(); return nil }                              // ⌘F

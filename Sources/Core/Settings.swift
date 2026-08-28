@@ -1,0 +1,92 @@
+import Combine
+import Foundation
+
+/// 应用设置（UserDefaults 持久化；可注入独立 defaults 便于测试）
+final class Settings: ObservableObject {
+    static let shared = Settings()
+
+    private enum Keys {
+        static let retentionDays = "retentionDays"
+        static let retentionCount = "retentionCount"
+        static let hotkeyKeyCode = "hotkeyKeyCode"
+        static let hotkeyFlags = "hotkeyFlags"
+        static let pasteSimulate = "pasteSimulate"
+        static let paused = "paused"
+        static let ignoreApps = "ignoreApps"
+        static let autoOCR = "autoOCR"
+        static let updateURL = "updateURL"
+        static let autoCheckUpdates = "autoCheckUpdates"
+        static let hasLaunchedBefore = "hasLaunchedBefore"
+        static let launchAtLogin = "launchAtLogin"
+    }
+
+    static let defaultUpdateURL =
+        "https://raw.githubusercontent.com/YOUR-NAME/ClipboardRecorder/main/appcast.json"
+
+    private let defaults: UserDefaults
+
+    // 时间清理（天数，0 = 不限）
+    @Published var retentionDays: Int { didSet { defaults.set(retentionDays, forKey: Keys.retentionDays) } }
+    // 条数清理（复制次数上限，0 = 不限）
+    @Published var retentionCount: Int { didSet { defaults.set(retentionCount, forKey: Keys.retentionCount) } }
+    // 全局快捷键（NSEvent keyCode + ModifierFlags.rawValue）
+    @Published var hotkeyKeyCode: UInt { didSet { defaults.set(Int(hotkeyKeyCode), forKey: Keys.hotkeyKeyCode) } }
+    @Published var hotkeyFlags: UInt { didSet { defaults.set(Int(hotkeyFlags), forKey: Keys.hotkeyFlags) } }
+    // 有权限时模拟 Cmd+V；否则仅复制到剪贴板
+    @Published var pasteSimulate: Bool { didSet { defaults.set(pasteSimulate, forKey: Keys.pasteSimulate) } }
+    // 暂停记录
+    @Published var paused: Bool { didSet { defaults.set(paused, forKey: Keys.paused) } }
+    // 忽略来源 app（bundle id 列表）
+    @Published var ignoreApps: [String] { didSet { defaults.set(ignoreApps, forKey: Keys.ignoreApps) } }
+    // 图片自动 OCR
+    @Published var autoOCR: Bool { didSet { defaults.set(autoOCR, forKey: Keys.autoOCR) } }
+    // 远程更新地址
+    @Published var updateURL: String { didSet { defaults.set(updateURL, forKey: Keys.updateURL) } }
+    @Published var autoCheckUpdates: Bool { didSet { defaults.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates) } }
+    // 首次启动引导
+    @Published var hasLaunchedBefore: Bool { didSet { defaults.set(hasLaunchedBefore, forKey: Keys.hasLaunchedBefore) } }
+    // 登录项自启
+    @Published var launchAtLogin: Bool { didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) } }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.register(defaults: [
+            Keys.retentionDays: 30,
+            Keys.retentionCount: 0,
+            Keys.hotkeyKeyCode: 9,          // V
+            Keys.hotkeyFlags: Int(NSEventModifierFlagsCommand | NSEventModifierFlagsShift),
+            Keys.pasteSimulate: true,
+            Keys.paused: false,
+            Keys.ignoreApps: [String](),
+            Keys.autoOCR: false,
+            Keys.updateURL: Settings.defaultUpdateURL,
+            Keys.autoCheckUpdates: true,
+            Keys.hasLaunchedBefore: false,
+            Keys.launchAtLogin: false,
+        ])
+        retentionDays = defaults.integer(forKey: Keys.retentionDays)
+        retentionCount = defaults.integer(forKey: Keys.retentionCount)
+        hotkeyKeyCode = UInt(defaults.integer(forKey: Keys.hotkeyKeyCode))
+        hotkeyFlags = UInt(defaults.integer(forKey: Keys.hotkeyFlags))
+        pasteSimulate = defaults.bool(forKey: Keys.pasteSimulate)
+        paused = defaults.bool(forKey: Keys.paused)
+        ignoreApps = defaults.stringArray(forKey: Keys.ignoreApps) ?? []
+        autoOCR = defaults.bool(forKey: Keys.autoOCR)
+        updateURL = defaults.string(forKey: Keys.updateURL) ?? Settings.defaultUpdateURL
+        autoCheckUpdates = defaults.bool(forKey: Keys.autoCheckUpdates)
+        hasLaunchedBefore = defaults.bool(forKey: Keys.hasLaunchedBefore)
+        launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+    }
+
+    func isIgnored(bundle: String) -> Bool {
+        let b = bundle.lowercased()
+        return ignoreApps.contains { $0.lowercased() == b }
+    }
+    func togglePause() { paused.toggle() }
+}
+
+// NSEvent 掩码常量（避免 UI 层依赖注入到 Core）
+let NSEventModifierFlagsCommand: UInt = 1 << 20
+let NSEventModifierFlagsShift: UInt = 1 << 17
+let NSEventModifierFlagsControl: UInt = 1 << 18
+let NSEventModifierFlagsOption: UInt = 1 << 19

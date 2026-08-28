@@ -1,0 +1,102 @@
+import Foundation
+
+/// 剪贴板条目类型
+enum ItemKind: Int, Codable, Equatable, CaseIterable {
+    case text = 0, link = 1, image = 2
+    var label: String { self == .text ? "文本" : (self == .link ? "链接" : "图片") }
+}
+
+/// 一条剪贴板历史
+struct ClipboardItem: Identifiable, Equatable {
+    var id: String
+    var kind: ItemKind
+    var text: String
+    var ocrText: String
+    var imageData: Data?
+    var imageWidth: Int
+    var imageHeight: Int
+    var name: String
+    var sourceApp: String
+    var sourceBundle: String
+    var createdAt: Double
+    var pinned: Bool
+
+    /// 展示标题：优先自定义名称，其次内容预览
+    var displayName: String {
+        if !name.isEmpty { return name }
+        switch kind {
+        case .text, .link: return text
+        case .image: return ocrText.isEmpty ? "图片" : ocrText
+        }
+    }
+    var previewText: String {
+        switch kind {
+        case .text, .link: return text
+        case .image: return ocrText.isEmpty ? "图片（(imageWidth)×(imageHeight)）" : ocrText
+        }
+    }
+}
+
+/// 剪贴板快照（与具体 pasteboard 解耦，便于测试）
+struct PasteboardSnapshot {
+    var text: String?
+    var imageData: Data?
+    var imageWidth: Int = 0
+    var imageHeight: Int = 0
+    var isEmpty: Bool { (text?.isEmpty ?? true) && imageData == nil }
+}
+
+/// 面板过滤器
+enum FilterKind: Int, Codable, CaseIterable {
+    case all = 0, text = 1, link = 2, image = 3, pinned = 4
+    var label: String {
+        switch self {
+        case .all: return "全部"
+        case .text: return "文本"
+        case .link: return "链接"
+        case .image: return "图片"
+        case .pinned: return "收藏"
+        }
+    }
+}
+
+/// 统计信息
+struct StoreStats {
+    var total: Int = 0
+    var texts: Int = 0
+    var links: Int = 0
+    var images: Int = 0
+    var pinnedCount: Int = 0
+    var topSources: [(name: String, count: Int)] = []
+    var last7Days: [(day: String, count: Int)] = []
+}
+
+/// 判断字符串是 http(s) 链接
+func isLinkString(_ s: String) -> Bool {
+    guard let u = URL(string: s), let scheme = u.scheme?.lowercased(),
+          scheme == "http" || scheme == "https", u.host != nil else { return false }
+    return !s.contains(" ")
+}
+
+/// 版本比较：a < b 返回 -1，相等 0，a > b 返回 1；优先比较数字段，忽略非数字后缀
+func compareVersions(_ a: String, _ b: String) -> Int {
+    let pa = a.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+    let pb = b.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
+    let n = max(pa.count, pb.count)
+    for i in 0..<n {
+        let x = i < pa.count ? pa[i] : 0
+        let y = i < pb.count ? pb[i] : 0
+        if x != y { return x < y ? -1 : 1 }
+    }
+    return 0
+}
+
+/// FNV-1a 64：图片内容指纹（用于去重）
+func fnv1a64(_ data: Data) -> UInt64 {
+    var h: UInt64 = 0xcbf29ce484222325
+    for b in data {
+        h ^= UInt64(b)
+        h &*= 0x100000001b3
+    }
+    return h
+}

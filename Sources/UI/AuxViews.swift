@@ -130,7 +130,7 @@ struct SettingsView: View {
         Text(s).font(.headline)
     }
 
-    /// 自动清理：时间与条数二选一（互斥），收藏（固定）项永不清理
+    /// 自动清理：时间与条数二选一（互斥），收藏项永不清理
     private var cleanupSection: some View {
         let mode = cleanupModeValue
         return VStack(alignment: .leading, spacing: 12) {
@@ -142,7 +142,7 @@ struct SettingsView: View {
                 Text("正在生效：\(cleanupSummary)")
                     .font(.system(size: 11, weight: .medium))
             }
-            Text("设置即时保存，下次复制时自动执行清理；收藏（固定）项永不清理。")
+            Text("设置即时保存，下次复制时自动执行清理；收藏项永不清理。")
                 .font(.caption).foregroundColor(.secondary)
 
             Picker("清理方式", selection: cleanupModeBinding) {
@@ -417,7 +417,7 @@ struct WelcomeView: View {
                 tipRow("↑↓", "在条目间导航")
                 tipRow("回车", "粘贴选中条目")
                 tipRow("⌘F", "搜索历史内容")
-                tipRow("⌘P", "固定/取消固定")
+                tipRow("⌘P", "收藏/取消收藏")
                 tipRow("⌘O", "图片 OCR 提取文字")
                 tipRow("⌘⌫", "删除条目")
             }

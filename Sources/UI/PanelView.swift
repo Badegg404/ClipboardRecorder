@@ -161,7 +161,7 @@ struct ItemRowView: View {
         if item.kind != .image {
             Button("编辑文本…（⌘E）") { controller?.editItem(item) }
         }
-        Button(item.pinned ? "取消固定（⌘P）" : "固定（⌘P）") { controller?.pinItem(item) }
+        Button(item.pinned ? "取消收藏（⌘P）" : "收藏（⌘P）") { controller?.pinItem(item) }
         Divider()
         Button("粘贴") { controller?.pasteItem(item) }
         Button("重命名…（⌘R）") { controller?.renameItem(item) }

@@ -21,7 +21,7 @@ func suiteStoreCRUD() throws {
     try assertEqual(try store.fetch(id: item.id)?.ocrText, "OCR内容", "写 OCR")
 
     try store.setPinned(id: item.id, pinned: true)
-    try assertEqual(try store.fetch(id: item.id)?.pinned, true, "固定")
+    try assertEqual(try store.fetch(id: item.id)?.pinned, true, "收藏")
 
     // 编辑成已有内容 → 唯一约束冲突抛错
     try _ = store.add(sampleItem(text: "dupe-goal", createdAt: 2000))

@@ -40,6 +40,8 @@ PLIST
 
 echo "== 应用图标 =="
 mkdir -p "$ROOT/build/AppIcon.iconset" "$APP/Contents/Resources"
+# 清理历史图标（时间戳命名会累积，避免撑大发布包；glob 不可放在引号内）
+rm -f "$APP"/Contents/Resources/AppIcon_*.icns
 swiftc -module-cache-path "$MC" -o "$ROOT/build/make-icon" "$ROOT/scripts/make-icon.swift"
 "$ROOT/build/make-icon" "$ROOT/build/AppIcon.iconset"
 # 每次构建用不同的文件名（突破 macOS 缓存）

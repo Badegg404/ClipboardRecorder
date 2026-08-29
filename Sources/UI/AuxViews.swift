@@ -134,7 +134,15 @@ struct SettingsView: View {
     private var cleanupSection: some View {
         let mode = cleanupModeValue
         return VStack(alignment: .leading, spacing: 12) {
-            Text("按时间或按条数二选一；收藏（固定）项永不清理。")
+            // 当前生效策略（实时联动，改动即时可见）
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(.green)
+                Text("正在生效：\(cleanupSummary)")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            Text("设置即时保存，下次复制时自动执行清理；收藏（固定）项永不清理。")
                 .font(.caption).foregroundColor(.secondary)
 
             Picker("清理方式", selection: cleanupModeBinding) {
@@ -189,6 +197,17 @@ struct SettingsView: View {
     /// 当前生效的清理档位：0=不清理，1=按时间，2=按条数（时间优先，互斥由 set 保证）
     private var cleanupModeValue: Int {
         settings.retentionDays > 0 ? 1 : (settings.retentionCount > 0 ? 2 : 0)
+    }
+
+    /// 当前生效策略的可读摘要（用户无需猜测设置是否生效）
+    private var cleanupSummary: String {
+        if settings.retentionDays > 0 {
+            return "按时间清理，保留最近 \(settings.retentionDays) 天"
+        }
+        if settings.retentionCount > 0 {
+            return "按条数清理，保留最新 \(settings.retentionCount) 条"
+        }
+        return "不自动清理"
     }
     private var cleanupModeBinding: Binding<Int> {
         Binding(get: {

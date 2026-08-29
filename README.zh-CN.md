@@ -82,6 +82,29 @@ open build/ClipboardRecorder.app
 
 > 注：因机器只有 CommandLineTools、缺少 xctest 运行器，测试用自研轻量断言运行器（真实编译、真实执行、非零退出码），逻辑代码与 Xcode 下的 XCTest 结构一一对应。
 
+## 下载安装（其他 Mac）
+
+预编译 Release 为 **ad-hoc 签名**，其他电脑首次打开会被 Gatekeeper 拦截。两个途径：
+
+**方式 A：一键安装脚本（推荐给朋友）**
+
+```bash
+curl -sSL https://raw.githubusercontent.com/Badegg404/ClipboardRecorder/main/scripts/download-install.sh | bash
+```
+
+脚本会自动：读取 appcast.json → 下载最新 zip → 校验 SHA-256 → 解除隔离属性 → 安装到 /Applications → 启动。
+
+**方式 B：源码构建（任意 macOS 13+）**
+
+```bash
+git clone https://github.com/Badegg404/ClipboardRecorder.git
+cd ClipboardRecorder
+./scripts/build.sh
+open build/ClipboardRecorder.app
+```
+
+> 若要让任何人“双击即装、零确认”，需 **Developer ID 签名 + 公证**（见 scripts/make-release.sh）。
+
 ## 热更新配置（分享给他人）
 
 1. 每次发版：`./scripts/build.sh` → 修改 Info.plist 版本号 → `./scripts/make-upload-zip.sh`（产出 zip + sha256）

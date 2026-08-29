@@ -34,6 +34,29 @@ A menu-bar clipboard history app for macOS, inspired by Paste. Native Swift, **z
 - macOS 13+ (LSMinimumSystemVersion 13.0)
 - Apple Silicon (arm64). Intel build is planned (see Roadmap).
 
+## Download & Install
+
+Pre-built releases are ad-hoc signed, so Gatekeeper will block the first launch on another Mac. Two options:
+
+**Option A — one-click installer (recommended):**
+
+```bash
+curl -sSL https://raw.githubusercontent.com/Badegg404/ClipboardRecorder/main/scripts/download-install.sh | bash
+```
+
+It downloads the latest release zip, verifies the SHA-256 from `appcast.json`, removes the quarantine attribute, installs into `/Applications` and launches the app.
+
+**Option B — build from source (any Mac 13+):**
+
+```bash
+git clone https://github.com/Badegg404/ClipboardRecorder.git
+cd ClipboardRecorder
+./scripts/build.sh
+open build/ClipboardRecorder.app
+```
+
+> For frictionless distribution (install without any confirmation), the app needs **Developer ID signing + notarization** — see `scripts/make-release.sh`.
+
 ## Build
 
 No Xcode required — Command Line Tools suffice:

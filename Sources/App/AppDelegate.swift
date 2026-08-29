@@ -52,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 数据文件权限收紧（目录 0700 / 文件 600）
         secureDataDirectory(dataDir)
+        // 清理改为时间/条数二选一：收敛历史版本可能并存的两个维度
+        settings.normalizeCleanup()
         history = HistoryManager(store: store, settings: settings)
         setupStatusItem()
         panel = PanelController(store: store, settings: settings, history: history,

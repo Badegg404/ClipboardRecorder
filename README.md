@@ -16,7 +16,7 @@ A menu-bar clipboard history app for macOS, inspired by Paste. Native Swift, **z
 | Paste | Writes back to clipboard + simulated ⌘V (requires Accessibility permission); degrades to copy-only with a prompt when denied |
 | Pinboards | ⌘P to pin; pinned items are never auto-purged |
 | Privacy | Ignore sources by bundle id; pause recording (⌘T); optional sensitive-content skip (private keys / AWS keys / GitHub PATs / card numbers / SSNs) |
-| Auto cleanup | Dual dimensions: by age (1/7/30/90/180/365 days, custom) and by count (10/20/50/100/200, custom); both can be active at once |
+| Auto cleanup | Either by age (1/7/30/90/180/365 days, custom) or by count (10/20/50/100/200, custom) — mutually exclusive; pinned items are never purged |
 
 ### Second-stage
 | Feature | Entry |

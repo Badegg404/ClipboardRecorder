@@ -130,15 +130,23 @@ struct SettingsView: View {
         Text(s).font(.headline)
     }
 
-    /// 自动清理：两个维度彼此独立、可同时生效；收藏（固定）项永不清理
+    /// 自动清理：时间与条数二选一（互斥），收藏（固定）项永不清理
     private var cleanupSection: some View {
+        let mode = cleanupModeValue
         return VStack(alignment: .leading, spacing: 12) {
-            Text("两个维度彼此独立、可同时生效；收藏（固定）项永不清理。")
+            Text("按时间或按条数二选一；收藏（固定）项永不清理。")
                 .font(.caption).foregroundColor(.secondary)
 
-            // 维度一：按时间
+            Picker("清理方式", selection: cleanupModeBinding) {
+                Text("不自动清理").tag(0)
+                Text("按时间清理").tag(1)
+                Text("按条数清理").tag(2)
+            }
+            .pickerStyle(SegmentedPickerStyle())
+
+            // 时间卡片：仅当选中「按时间」时可编辑，否则置灰
             VStack(alignment: .leading, spacing: 6) {
-                Text("按时间清理").font(.system(size: 12, weight: .semibold))
+                Text("保留最近").font(.system(size: 12, weight: .semibold))
                 HStack {
                     Picker("", selection: dayPickerBinding()) {
                         ForEach(Self.dayOptions, id: \.0) { opt in Text(opt.1).tag(opt.0) }
@@ -154,10 +162,11 @@ struct SettingsView: View {
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
+            .disabled(mode != 1).opacity(mode == 1 ? 1 : 0.45)
 
-            // 维度二：按条数
+            // 条数卡片：仅当选中「按条数」时可编辑，否则置灰
             VStack(alignment: .leading, spacing: 6) {
-                Text("按条数清理").font(.system(size: 12, weight: .semibold))
+                Text("保留最新").font(.system(size: 12, weight: .semibold))
                 HStack {
                     Picker("", selection: countPickerBinding()) {
                         ForEach(Self.countOptions, id: \.0) { opt in Text(opt.1).tag(opt.0) }
@@ -173,7 +182,29 @@ struct SettingsView: View {
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
+            .disabled(mode != 2).opacity(mode == 2 ? 1 : 0.45)
         }
+    }
+
+    /// 当前生效的清理档位：0=不清理，1=按时间，2=按条数（时间优先，互斥由 set 保证）
+    private var cleanupModeValue: Int {
+        settings.retentionDays > 0 ? 1 : (settings.retentionCount > 0 ? 2 : 0)
+    }
+    private var cleanupModeBinding: Binding<Int> {
+        Binding(get: {
+            settings.retentionDays > 0 ? 1 : (settings.retentionCount > 0 ? 2 : 0)
+        }, set: { m in
+            switch m {
+            case 0: settings.retentionDays = 0; settings.retentionCount = 0
+            case 1:
+                settings.retentionCount = 0   // 与条数互斥
+                if settings.retentionDays == 0 { settings.retentionDays = 30 }
+            case 2:
+                settings.retentionDays = 0    // 与时间互斥
+                if settings.retentionCount == 0 { settings.retentionCount = 50 }
+            default: break
+            }
+        })
     }
 
     private var customDaysText: Binding<String> {

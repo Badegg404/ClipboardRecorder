@@ -92,6 +92,10 @@ final class Settings: ObservableObject {
         let b = bundle.lowercased()
         return ignoreApps.contains { $0.lowercased() == b }
     }
+    /// 清理二选一语义收敛：时间优先，若历史版本同时设置了两个维度则清空条数
+    func normalizeCleanup() {
+        if retentionDays > 0 && retentionCount > 0 { retentionCount = 0 }
+    }
     func togglePause() { paused.toggle() }
 }
 

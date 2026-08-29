@@ -148,5 +148,14 @@ func suiteSettingsRoundtrip() throws {
     try assertEqual(s2.panelAppearance, 1, "面板外观持久化")
     try assertEqual(s2.isIgnored(bundle: "COM.A"), true, "忽略匹配大小写不敏感")
     try assertEqual(s2.isIgnored(bundle: "com.c"), false)
+
+    // 清理二选一语义：两个维度并存时收敛为时间优先
+    let d = UserDefaults(suiteName: name)!
+    let s3 = Settings(defaults: d)
+    s3.retentionDays = 7
+    s3.retentionCount = 50
+    s3.normalizeCleanup()
+    try assertEqual(s3.retentionCount, 0, "并存时清空条数维度")
+    try assertEqual(s3.retentionDays, 7, "保留时间维度")
     UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
 }

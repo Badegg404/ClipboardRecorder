@@ -63,6 +63,31 @@ func suiteClipboardListenerSmoke() throws {
     try assertNotNil(images[0].imageData, "图片数据完整")
 }
 
+/// 冒烟：OCR 中文识别准确性（生成含中文文字的图片 → 识别 → 断言关键词命中）
+/// 回归保护：识别语言未随系统设置（中文）时此用例会失败
+func suiteOCRChineseSmoke() throws {
+    let size = NSSize(width: 360, height: 140)
+    let img = NSImage(size: size)
+    img.lockFocus()
+    NSColor.white.setFill()
+    NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
+    let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 30, weight: .bold),
+        .foregroundColor: NSColor.black,
+    ]
+    NSString(string: "激光雷达价格表").draw(at: NSPoint(x: 28, y: 52), withAttributes: attrs)
+    img.unlockFocus()
+    guard let rep = NSBitmapImageRep(data: img.tiffRepresentation!) else {
+        throw TestError(message: "生成测试图片失败")
+    }
+    let png = rep.representation(using: .png, properties: [:])!
+    guard let text = OCR.recognizeText(in: png) else {
+        throw TestError(message: "OCR 未识别出任何文字")
+    }
+    let hit = text.contains("激光") || text.contains("雷达") || text.contains("价格")
+    try assertTrue(hit, "OCR 结果应包含中文关键词，实际：\(text)")
+}
+
 /// 冒烟：为空剪贴板不产生记录（无噪音）
 func suiteEmptyPasteboardSmoke() throws {
     let pb = NSPasteboard(name: NSPasteboard.Name("clipboard.recorder.empty.\(UUID().uuidString)"))

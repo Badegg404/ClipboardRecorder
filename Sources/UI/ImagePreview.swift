@@ -169,28 +169,25 @@ struct ImagePreviewView: View {
                         if case .working = model.ocrState {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
-                                Text("识别中…").font(.system(size: 11)).foregroundColor(.white.opacity(0.7))
+                                Text("正在识别文字…").font(.system(size: 12)).foregroundColor(.white.opacity(0.85))
                             }
                         } else if case .done(let t) = model.ocrState, !t.isEmpty {
-                            VStack(spacing: 6) {
-                                Text("识别文字：\(String(t.replacingOccurrences(of: "\n", with: " ").prefix(36)))…")
-                                    .font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
-                                    .lineLimit(1).truncationMode(.tail)
-                                HStack(spacing: 8) {
-                                    Button("复制文字") { model.copyOCR() }
-                                    Button("重新识别") { model.ocrState = .idle; model.startOCR() }
+                            Text("已识别 \(t.components(separatedBy: .newlines).count) 行")
+                                .font(.system(size: 11)).foregroundColor(.white.opacity(0.55))
+                            HStack(spacing: 8) {
+                                PreviewToolButton(icon: "doc.on.clipboard", title: "复制文字") { model.copyOCR() }
+                                PreviewToolButton(icon: "arrow.clockwise", title: "重新识别") {
+                                    model.ocrState = .idle
+                                    model.startOCR()
                                 }
-                                .controlSize(.small)
                             }
                         } else {
-                            Button("识别图片中的文字") { model.startOCR() }
-                                .controlSize(.small)
+                            PreviewToolButton(icon: "text.viewfinder", title: "识别图片中的文字") { model.startOCR() }
                         }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))
-                    .padding(.bottom, 18)
-                    .allowsHitTesting(true)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Capsule().fill(Color.black.opacity(0.5)))
+                    .padding(.bottom, 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
 
@@ -240,5 +237,29 @@ struct ImagePreviewView: View {
                 model.pinchEnded()
                 model.offset = model.clampPan(model.offset, in: size)
             }
+    }
+}
+
+/// 全屏查看器底部工具按钮：深色半透胶囊（图标 + 短文案，hover 提亮）
+private struct PreviewToolButton: View {
+    let icon: String
+    let title: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .medium))
+                Text(title).font(.system(size: 12, weight: .medium))
+            }
+            .foregroundColor(hovered ? .white : .white.opacity(0.85))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7)
+                .fill(hovered ? Color.white.opacity(0.24) : Color.white.opacity(0.12)))
+            .animation(.easeOut(duration: 0.12), value: hovered)
+        }
+        .buttonStyle(PlainButtonStyle())
+        .onHover { hovered = $0 }
     }
 }

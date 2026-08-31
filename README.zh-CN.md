@@ -84,17 +84,19 @@ open build/ClipboardRecorder.app
 
 ## 下载安装（其他 Mac）
 
-预编译 Release 为 **ad-hoc 签名**，其他电脑首次打开会被 Gatekeeper 拦截。两个途径：
+### DMG 拖拽安装（推荐给所有人）
 
-**方式 A：一键安装脚本（推荐给朋友）**
+从 [Releases 页面](https://github.com/Badegg404/ClipboardRecorder/releases/latest) 下载最新的 `ClipboardRecorder.dmg`，打开后将 App 拖入 `Applications` 文件夹。
+
+> **首次打开**：App 为 ad-hoc 签名，Gatekeeper 会拦截。右键 app → **打开** → 再次点击 **打开** 即可（仅需一次）。
+
+### 一键脚本安装（备选）
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/Badegg404/ClipboardRecorder/main/scripts/download-install.sh | bash
 ```
 
-脚本会自动：读取 appcast.json → 下载最新 zip → 校验 SHA-256 → 解除隔离属性 → 安装到 /Applications → 启动。
-
-**方式 B：源码构建（任意 macOS 13+）**
+### 源码构建
 
 ```bash
 git clone https://github.com/Badegg404/ClipboardRecorder.git

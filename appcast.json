@@ -1,7 +1,7 @@
 {
-  "version": "1.0.1",
-  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.0.1/ClipboardRecorder-1.0.1.zip",
-  "sha256": "3722b11a1f3aafc9f6f86c805c13f3c8624d074d6ce73ac7ef506bcdd10aa9a0",
-  "notes": "V1.0.1：FTS5 全文搜索、深浅色跟随、OCR 重构与中文识别修复、清理二选一、新图标",
+  "version": "1.0.2",
+  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.0.2/ClipboardRecorder-1.0.2.zip",
+  "sha256": "8fa682d83f4d0b8bd5e81169743913918e672639e60a06b01ef7ead7ebeabc4c",
+  "notes": "V1.0.2：热更新修复权限问题、右键菜单合并 OCR 按钮、自动清理生效摘要、术语统一、DMG 安装包",
   "minOS": "13.0"
 }

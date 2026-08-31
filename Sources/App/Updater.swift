@@ -150,6 +150,7 @@ final class Updater {
 }
 
 /// 更新安装器：等旧应用退出 → 定位目标位置（优先 /Applications）→ 替换 → 重新打开
+/// 注意：替换 /Applications 下的 .app 需要管理员权限，通过 osascript 提权弹密码框
 enum InstallScript {
     static func launch(newAppPath: String, oldPath: String) throws {
         let path = NSTemporaryDirectory() + "clipboard-update-install.sh"
@@ -173,9 +174,20 @@ enum InstallScript {
         open "$TARGET"
         """
         try script.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
+        let needsAuth = oldPath.hasPrefix("/Applications/")
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [path, newAppPath, oldPath]
+        if needsAuth {
+            // /Applications 下需要管理员权限：用 osascript 弹密码框提权
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            let esc = { (s: String) -> String in
+                "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            }
+            proc.arguments = ["-e",
+                "do shell script \"bash \(esc(path)) \(esc(newAppPath)) \(esc(oldPath))\" with administrator privileges"]
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+            proc.arguments = [path, newAppPath, oldPath]
+        }
         try proc.run() // 分离运行，本进程随即退出
     }
 }

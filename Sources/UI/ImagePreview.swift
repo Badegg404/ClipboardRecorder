@@ -145,6 +145,8 @@ struct ImagePreviewView: View {
                 Color.black
                     .opacity(model.dismissing ? 0 : 0.92)
                     .opacity(appeared ? 1 : 0)
+                    .animation(.easeOut(duration: 0.18), value: model.dismissing)
+                    .animation(.easeOut(duration: 0.22), value: appeared)
                     .onTapGesture(count: 1) { model.onClose() }
 
                 // 图片
@@ -155,8 +157,10 @@ struct ImagePreviewView: View {
                     .scaleEffect(model.scale)
                     .offset(model.offset)
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                    .opacity(appeared ? 1 : 0)
-                    .scaleEffect(appeared ? 1 : 0.88)
+                    .opacity(model.dismissing ? 0 : (appeared ? 1 : 0))
+                    .scaleEffect(model.dismissing ? 0.88 : (appeared ? 1 : 0.88))
+                    .animation(.easeOut(duration: 0.18), value: model.dismissing)
+                    .animation(.easeOut(duration: 0.22), value: appeared)
                     .contentShape(Rectangle())
                     .gesture(dragGesture(in: geo.size))
                     .gesture(magnifyGesture(in: geo.size))

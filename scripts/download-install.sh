@@ -47,8 +47,11 @@ xattr -dr com.apple.quarantine "$APP_PATH"
 echo "== 5/5 安装到 /Applications 并启动 =="
 NAME="$(basename "$APP_PATH")"
 killall "${NAME%.app}" 2>/dev/null || true
-rm -rf "/Applications/$NAME"
-ditto "$APP_PATH" "/Applications/$NAME"
+# 通过 osascript 提权（弹管理员密码框），确保能写入 /Applications
+if ! osascript -e "do shell script \"rm -rf '/Applications/$NAME' && ditto '$APP_PATH' '/Applications/$NAME'\" with administrator privileges" 2>/dev/null; then
+  echo "❌ 安装失败，请手动将 App 拖入 Applications 文件夹。"
+  exit 1
+fi
 echo "✅ 安装完成：/Applications/$NAME"
 echo "   注意：此构建为 ad-hoc 签名，仅按需逐次打开；正式对外分发请使用 Developer ID 签名版。"
 open "/Applications/$NAME"

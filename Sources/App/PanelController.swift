@@ -241,6 +241,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let w = previewWindow, w.isVisible, let model = previewModel else { return }
         model.dismissing = true
         removePreviewScrollMonitor()
+        // 退场动画与 SwiftUI 动画时长一致（0.18s），动画完成后收起窗口
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self = self else { return }
             w.orderOut(nil)

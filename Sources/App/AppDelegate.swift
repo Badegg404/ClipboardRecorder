@@ -138,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusMenu.addItem(.separator())
         statusMenu.addItem(withTitle: "统计…", action: #selector(showStats), keyEquivalent: "")
         statusMenu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: "")
+        statusMenu.addItem(withTitle: "清空历史…", action: #selector(clearHistory), keyEquivalent: "")
         statusMenu.addItem(withTitle: "检查更新…", action: #selector(checkUpdates), keyEquivalent: "")
         statusMenu.addItem(.separator())
         statusMenu.addItem(withTitle: "退出", action: #selector(quit), keyEquivalent: "q")
@@ -168,6 +169,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openPanel() { togglePanel() }
     @objc private func newText() { panel.newTextItem() }
     @objc private func togglePause() { settings.togglePause(); updateStatusIcon(); panel.reload() }
+
+    @objc private func clearHistory() {
+        let alert = NSAlert()
+        alert.messageText = "清空全部历史？"
+        alert.informativeText = "此操作不可撤销，收藏项也会被删除。"
+        alert.addButton(withTitle: "清空")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            panel.clearHistory()
+        }
+    }
     @objc private func toggleLoginItem() {
         if LoginItem.isEnabled { LoginItem.disable() } else { LoginItem.enable() }
         buildMenu()
@@ -221,10 +233,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showStats() {
         if statsWindow == nil {
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 440),
-                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 460),
+                               styleMask: [.titled, .closable, .resizable],
+                               backing: .buffered, defer: false)
             win.title = "统计"
             win.isReleasedWhenClosed = false
+            win.minSize = NSSize(width: 360, height: 380)
             win.contentView = NSHostingView(rootView: StatisticsView(store: store))
             statsWindow = win
         }

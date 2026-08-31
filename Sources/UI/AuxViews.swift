@@ -461,38 +461,39 @@ struct StatisticsView: View {
     @State private var stats = StoreStats()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("剪贴板统计").font(.title3).bold()
-            HStack(spacing: 10) {
-                card("总数", String(stats.total))
-                card("文本", String(stats.texts))
-                card("链接", String(stats.links))
-                card("图片", String(stats.images))
-                card("收藏", String(stats.pinnedCount))
-            }
-            Divider()
-            Text("最近 7 天").font(.headline)
-            let maxDay = max(stats.last7Days.map { $0.count }.max() ?? 1, 1)
-            ForEach(stats.last7Days, id: \.day) { entry in
-                HStack {
-                    Text(entry.day).font(.caption).frame(width: 70, alignment: .leading)
-                    ProgressView(value: Double(entry.count), total: Double(maxDay))
-                        .frame(width: 170)
-                    Text("\(entry.count)").font(.caption).foregroundColor(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("剪贴板统计").font(.title3).bold()
+                HStack(spacing: 10) {
+                    card("总数", String(stats.total))
+                    card("文本", String(stats.texts))
+                    card("链接", String(stats.links))
+                    card("图片", String(stats.images))
+                    card("收藏", String(stats.pinnedCount))
+                }
+                Divider()
+                Text("最近 7 天").font(.headline)
+                let maxDay = max(stats.last7Days.map { $0.count }.max() ?? 1, 1)
+                ForEach(stats.last7Days, id: \.day) { entry in
+                    HStack {
+                        Text(entry.day).font(.caption).frame(width: 70, alignment: .leading)
+                        ProgressView(value: Double(entry.count), total: Double(maxDay))
+                            .frame(width: 170)
+                        Text("\(entry.count)").font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                Divider()
+                Text("来源 Top10").font(.headline)
+                ForEach(stats.topSources, id: \.name) { entry in
+                    HStack {
+                        Text(entry.name).font(.caption).lineLimit(1)
+                        Spacer()
+                        Text("\(entry.count)").font(.caption).foregroundColor(.secondary)
+                    }
                 }
             }
-            Divider()
-            Text("来源 Top10").font(.headline)
-            ForEach(stats.topSources, id: \.name) { entry in
-                HStack {
-                    Text(entry.name).font(.caption).lineLimit(1)
-                    Spacer()
-                    Text("\(entry.count)").font(.caption).foregroundColor(.secondary)
-                }
-            }
-            Spacer()
+            .padding(18)
         }
-        .padding(18)
         .frame(width: 400, height: 430)
         .onAppear { stats = (try? store.stats()) ?? StoreStats() }
     }

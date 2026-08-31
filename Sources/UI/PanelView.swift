@@ -166,10 +166,7 @@ struct ItemRowView: View {
         Button("粘贴") { controller?.pasteItem(item) }
         Button("重命名…（⌘R）") { controller?.renameItem(item) }
         if item.kind == .image {
-            Button("OCR 提取文字（⌘O）") { controller?.ocrImage(item) }
-            if !item.ocrText.isEmpty {
-                Button("复制提取文字") { controller?.copyOCRText(item) }
-            }
+            Button("提取文字到剪贴板（⌘O）") { controller?.extractTextToClipboard(item) }
         }
         if !item.sourceBundle.isEmpty {
             Divider()

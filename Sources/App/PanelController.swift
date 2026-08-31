@@ -524,6 +524,37 @@ final class PanelController: NSObject, NSWindowDelegate {
         showToast("已复制提取文字（\(text.components(separatedBy: .newlines).count) 行）")
     }
 
+    /// 提取文字到剪贴板：已有文字直接复制，否则先识别再复制（右键菜单统一入口）
+    func extractTextToClipboard(_ item: ClipboardItem) {
+        guard item.kind == .image else { return }
+        if !item.ocrText.isEmpty {
+            let text = item.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            showToast("已复制识别文字（\(text.components(separatedBy: .newlines).count) 行）")
+            return
+        }
+        guard let data = item.imageData else { showToast("暂无图片数据，无法识别"); return }
+        showToast("OCR 提取中…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let text = OCR.recognizeText(in: data)
+            DispatchQueue.main.async {
+                if let t = text, !t.isEmpty {
+                    try? self.store.setOCR(id: item.id, text: t)
+                    self.reload()
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(t, forType: .string)
+                    self.showToast("已复制识别文字（\(t.components(separatedBy: .newlines).count) 行）")
+                } else {
+                    self.showToast("未识别到文字")
+                }
+            }
+        }
+    }
+
     func ignoreSource(_ item: ClipboardItem) {
         let bundle = item.sourceBundle
         guard !bundle.isEmpty, bundle != "manual" else {

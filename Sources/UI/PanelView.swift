@@ -142,6 +142,7 @@ struct ItemRowView: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .transition(.opacity)
         .onTapGesture { controller?.rowTapped(item: item) }
         .onTapGesture(count: 2) { controller?.pasteItem(item) }
         .contextMenu { itemMenu }
@@ -197,6 +198,8 @@ struct PanelView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
                 .background(Color.orange.opacity(0.85))
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .animation(.easeOut(duration: 0.2), value: model.paused)
             }
             if model.items.isEmpty {
                 emptyView
@@ -215,6 +218,8 @@ struct PanelView: View {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.85)))
                         .padding(.bottom, 36)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .animation(.easeOut(duration: 0.15), value: model.toast)
                 }
             },
             alignment: .bottom
@@ -365,6 +370,7 @@ struct FooterButton: View {
                 )
         }
         .buttonStyle(PlainButtonStyle())
+        .animation(.easeOut(duration: 0.12), value: hovered)
         .onHover { hovered = $0 }
         .help(tip)
     }

@@ -173,13 +173,17 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// 切换过滤（直接刷新，不防抖）
     func setFilter(_ f: FilterKind) {
         model.kindFilter = f
-        reload()
+        withAnimation(.easeOut(duration: 0.15)) {
+            reload()
+        }
     }
 
     /// 清空搜索词并刷新（Esc / 空状态按钮）
     func clearSearch() {
         model.query = ""
-        reload()
+        withAnimation(.easeOut(duration: 0.15)) {
+            reload()
+        }
     }
 
     func showToast(_ msg: String) {
@@ -327,8 +331,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func toggleMulti() {
-        model.multiMode.toggle()
-        if !model.multiMode { model.multiSelected.removeAll() }
+        withAnimation(.easeOut(duration: 0.15)) {
+            model.multiMode.toggle()
+            if !model.multiMode { model.multiSelected.removeAll() }
+        }
     }
 
     private func selectAll() {
@@ -589,7 +595,9 @@ final class PanelController: NSObject, NSWindowDelegate {
     func togglePause() {
         settings.togglePause()
         model.paused = settings.paused
-        reload()
+        withAnimation(.easeOut(duration: 0.2)) {
+            reload()
+        }
     }
 
     func openSettings() { onOpenSettings() }

@@ -595,6 +595,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     func togglePause() {
         settings.togglePause()
         model.paused = settings.paused
+        // 同步更新菜单栏图标（确保 Combine sink 即使未触发也立即同步）
+        (NSApplication.shared.delegate as? AppDelegate)?.updateStatusIcon()
         withAnimation(.easeOut(duration: 0.2)) {
             reload()
         }

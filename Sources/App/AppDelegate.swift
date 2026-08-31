@@ -158,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = nil
     }
 
-    private func updateStatusIcon() {
+    func updateStatusIcon() {
         statusItem.button?.image = statusImage(paused: settings.paused)
         if let idx = statusMenu.items.firstIndex(where: { $0.title == "暂停记录" }) {
             statusMenu.item(at: idx)?.state = settings.paused ? .on : .off

@@ -60,8 +60,20 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/$ICON_NAME.icns"
 # 更新 Info.plist 引用新图标
 plutil -replace CFBundleIconFile -string "$ICON_NAME" "$APP/Contents/Info.plist"
 
-echo "== ad-hoc 签名（Apple Silicon 必需） =="
-codesign --force -s - "$APP"
+# 优先使用持久自签名证书：designated requirement 绑定证书而非逐次变化的 cdhash，
+# 让屏幕录制等 TCC 权限在后续更新替换应用后继续有效；证书缺失时才用 ad-hoc
+SIGN_KC="$HOME/.dsh/ClipboardRecorder.keychain-db"
+SIGN_PASS_FILE="$HOME/.dsh/clipboard-signing-password"
+SIGN_ID_FILE="$HOME/.dsh/clipboard-signing-identity"
+if [ -f "$SIGN_KC" ] && [ -f "$SIGN_PASS_FILE" ] && [ -f "$SIGN_ID_FILE" ]; then
+    echo "== 持久证书签名（保留 TCC 权限） =="
+    security unlock-keychain -p "$(tr -d '\r\n' < "$SIGN_PASS_FILE")" "$SIGN_KC" >/dev/null 2>&1 || true
+    codesign --force --deep --timestamp=none --keychain "$SIGN_KC" \
+        --sign "$(tr -d '\r\n' < "$SIGN_ID_FILE")" "$APP"
+else
+    echo "== ad-hoc 签名（Apple Silicon 必需） =="
+    codesign --force -s - "$APP"
+fi
 
 echo ""
 echo "✅ 构建完成：$APP"

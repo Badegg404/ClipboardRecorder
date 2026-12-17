@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindow: NSWindow?
     private var statsWindow: NSWindow?
     private var autoUpdateTimer: Timer?
+    /// 重启应用（授权生效/更新安装）时跳过退出清空历史
+    var suppressClearOnQuit = false
     private var cancellables = Set<AnyCancellable>()
 
     private var dataDir: URL {
@@ -132,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         autoUpdateTimer?.invalidate()
         autoUpdateTimer = nil
-        if settings.clearOnQuit, let store = store {
+        if settings.clearOnQuit && !suppressClearOnQuit, let store = store {
             try? store.clearAll()
         }
     }

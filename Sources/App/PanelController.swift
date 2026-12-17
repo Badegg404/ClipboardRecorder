@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import LocalAuthentication
 import SwiftUI
 import UniformTypeIdentifiers
@@ -283,9 +284,51 @@ final class PanelController: NSObject, NSWindowDelegate {
         previewWindow?.isVisible ?? false
     }
 
+    /// 检查屏幕录制权限；未授权或授权后尚未重启时给出明确引导，避免反复弹系统提示
+    private func ensureScreenCapturePermission() -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        // 首次调用会把应用登记到系统授权列表并弹出系统授权提示
+        _ = CGRequestScreenCaptureAccess()
+        if CGPreflightScreenCaptureAccess() { return true }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "需要录屏权限并重启应用"
+        alert.informativeText = "macOS 的录屏权限在首次允许后，需要退出并重新打开应用才会生效。\n请到「系统设置 → 隐私与安全性 → 录屏与系统录音」确认已打开「剪贴簿」；若开关看似已打开仍无效，请把「剪贴簿」那一项先关闭再打开（或点减号移除后重新授权），然后点击「重启应用」。"
+        alert.addButton(withTitle: "重启应用")
+        alert.addButton(withTitle: "打开系统设置")
+        alert.addButton(withTitle: "取消")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            relaunchForPermission()
+        case .alertSecondButtonReturn:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
+        default:
+            break
+        }
+        return false
+    }
+
+    /// 重启自身，使已授予的屏幕录制权限生效；重启不触发“退出时清空历史”
+    private func relaunchForPermission() {
+        if let appDelegate = NSApp.delegate as? AppDelegate {
+            appDelegate.suppressClearOnQuit = true
+        }
+        hide()
+        let path = Bundle.main.bundlePath
+        let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = ["-c", "sleep 0.8; /usr/bin/open \(quoted)"]
+        try? proc.run()
+        NSApp.terminate(nil)
+    }
+
     /// 区域截图：隐藏面板 → 调起系统交互式框选 → 结果写入系统剪贴板并进入历史
     func startScreenshot() {
         guard !capturingScreen else { return }
+        guard ensureScreenCapturePermission() else { return }
         if isPreviewVisible { closeImagePreview() }
         capturingScreen = true
         let wasVisible = panel.isVisible

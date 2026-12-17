@@ -137,6 +137,8 @@ cd /Users/huaidan/Desktop/ClipboardRecorder
 
 发布前需保证 GitHub Token 有效（按顺序读取 `GH_TOKEN`、`~/.dsh/github-token`、`~/.zshrc` 的 `GITHUB_TOKEN`、环境变量 `GITHUB_TOKEN`，自动选用第一个有效凭据）。
 
+> 构建会优先使用 `~/.dsh/ClipboardRecorder.keychain-db` 中的持久自签名证书（密码/指纹分别在 `~/.dsh/clipboard-signing-password`、`~/.dsh/clipboard-signing-identity`）。这样不同版本保持相同的 designated requirement，系统录屏权限在应用更新后不会失效。请不要删除这些文件；更换电脑构建时需一并迁移。
+
 ### appcast.json 格式
 ```json
 {

@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 onOpenStats: { [weak self] in self?.showStats() })
         panel.statusButton = statusItem.button
         monitor = ClipboardMonitor(pasteboard: SystemPasteboard(), history: history) { [weak self] _ in
-            self?.panel.reload()
+            self?.panel.dataDidChange()
         }
         // 打开面板前先主动轮询一次，避免「刚复制就按快捷键」时最新内容尚未入库（轮询间隔 0.5s）
         panel.onWillShow = { [weak self] in self?.monitor.poll() }
@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let text = OCR.recognizeText(in: data)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let t = text, !t.isEmpty else { return }
                 try? self.store.setOCR(id: item.id, text: t)
-                DispatchQueue.main.async { self.panel.reload() }
+                DispatchQueue.main.async { self.panel.dataDidChange() }
             }
         }
 
@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openPanel() { togglePanel() }
     @objc private func newText() { panel.newTextItem() }
-    @objc private func togglePause() { settings.togglePause(); updateStatusIcon(); panel.reload() }
+    @objc private func togglePause() { settings.togglePause(); updateStatusIcon(); panel.syncPaused() }
 
     @objc private func clearHistory() {
         let alert = NSAlert()
@@ -279,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if try store.insertIfAbsent(item) { imported += 1 } else { skipped += 1 }
                 }
                 DispatchQueue.main.async {
-                    self?.panel.reload()
+                    self?.panel.dataDidChange()
                     if self?.settings.autoOCR == true { self?.backfillOCR() }
                     self?.showAlert("导入完成", "新增 \(imported) 条，跳过重复 \(skipped) 条。")
                 }
@@ -305,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try? store.setThumbnail(id: id, data: thumb)
                 changed = true
             }
-            if changed { DispatchQueue.main.async { self.panel.reload() } }
+            if changed { DispatchQueue.main.async { self.panel.dataDidChange() } }
         }
     }
 
@@ -325,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try? store.setOCR(id: id, text: text)
                 changed = true
             }
-            if changed { DispatchQueue.main.async { self.panel.reload() } }
+            if changed { DispatchQueue.main.async { self.panel.dataDidChange() } }
         }
     }
 
@@ -434,11 +434,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 清理设置只保存，不立即删除历史：避免切换清理方式（默认 30 天/50 条）或调整自定义值时误删数据；
         // 真正的清理在下次复制入库（HistoryManager.applyRetention）或手动新建时执行
         settings.$retentionDays.dropFirst().sink { [weak self] (_: Int) in
-            self?.panel.reload()
+            self?.panel.dataDidChange()
         }.store(in: &cancellables)
 
         settings.$retentionCount.dropFirst().sink { [weak self] (_: Int) in
-            self?.panel.reload()
+            self?.panel.dataDidChange()
         }.store(in: &cancellables)
 
         settings.$panelAppearance.dropFirst().sink { [weak self] (_: Int) in

@@ -535,8 +535,8 @@ struct PanelView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 3) {
-                    ForEach(model.items, id: \.id) { item in
-                        let idx = model.items.firstIndex(where: { $0.id == item.id }) ?? 0
+                    // 预先枚举下标，避免每行再做一次 O(n) 的 firstIndex 查找
+                    ForEach(Array(model.items.enumerated()), id: \.element.id) { idx, item in
                         ItemRowView(item: item, index: idx,
                                     isSelected: model.selectedID == item.id,
                                     isMultiSelected: model.multiSelected.contains(item.id),

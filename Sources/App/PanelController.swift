@@ -49,6 +49,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     var onScreenshotActivityChanged: ((Bool) -> Void)?
     /// 是否正在框选截图（防止重复触发）
     private var capturingScreen = false
+    /// 数据是否有变化、需要下次显示/刷新时重新查询；面板隐藏期间只标脏不做 DB 查询
+    private var needsReload = true
     weak var statusButton: NSStatusBarButton?
 
     init(store: Store, settings: Settings, history: HistoryManager,
@@ -169,11 +171,17 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func presentPanel() {
         applyAppearance()   // 每次打开面板同步外观设置
         // 每次打开都回到干净状态：清空上次搜索词与多选，避免看到「残留过滤结果」或误触多选
-        if !model.query.isEmpty { model.query = "" }
+        let queryReset = !model.query.isEmpty
+        if queryReset { model.query = "" }
         model.multiMode = false
         model.multiSelected.removeAll()
         onWillShow?()
-        reload()
+        // 数据没变化且没有清除搜索条件时直接复用上次列表，避免每次点菜单栏都同步查库/解密
+        if needsReload || queryReset {
+            reload()
+        } else {
+            model.paused = settings.paused
+        }
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -230,10 +238,23 @@ final class PanelController: NSObject, NSWindowDelegate {
                                        limit: 300, board: model.boardFilter)) ?? []
         model.boards = (try? store.boards()) ?? []
         model.paused = settings.paused
+        needsReload = false
         // 选中项失效（或首次打开为空）时默认选中第一条，保证回车即可粘贴
         if model.selectedID == nil || !model.items.contains(where: { $0.id == model.selectedID }) {
             model.selectedID = model.items.first?.id
         }
+    }
+
+    /// 外部数据变化（新复制、OCR、导入、补全、清理设置）通知：面板隐藏时只标脏，显示中才防抖刷新
+    func dataDidChange() {
+        needsReload = true
+        guard panel.isVisible else { return }
+        scheduleReload()
+    }
+
+    /// 同步暂停状态（菜单栏切换暂停时无需重查数据库）
+    func syncPaused() {
+        model.paused = settings.paused
     }
 
     /// 读取完整条目（含图片/富文本数据）；列表条目为了性能不含大字段
@@ -987,9 +1008,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         model.paused = settings.paused
         // 同步更新菜单栏图标（确保 Combine sink 即使未触发也立即同步）
         (NSApplication.shared.delegate as? AppDelegate)?.updateStatusIcon()
-        withAnimation(.easeOut(duration: 0.2)) {
-            reload()
-        }
     }
 
     func openSettings() { onOpenSettings() }

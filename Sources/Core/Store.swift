@@ -282,21 +282,61 @@ final class Store {
             sql += " AND pinned = 1"
         }
         sql += " ORDER BY created_at DESC, rowid DESC"
-        let rows = try queryRows(sql, binds, row: itemFromRow)
-        // 文本字段已加密，分组与关键字过滤在解密后的内存数据上完成（大小写不敏感子串匹配）
+        // 流式逐行解密：满足过滤条件凑够 limit 条就立即停止，避免旧实现先把整库所有行（含全部缩略图）
+        // 解密出来再裁剪，历史条目多时每次刷新都要付出上百毫秒并卡住主线程。
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let s = stmt else {
+            throw StoreError.execFailed("\(sql) | prepare: " + String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(s) }
+        bind(s, binds)
+        let cap = max(1, limit)
+        let columnCount = Int(sqlite3_column_count(s))
         var result: [ClipboardItem] = []
-        for item in rows {
-            if let b = board, !b.isEmpty, item.board != b { continue }
-            if !q.isEmpty {
-                let hit = item.text.localizedCaseInsensitiveContains(q)
-                    || item.ocrText.localizedCaseInsensitiveContains(q)
-                    || item.name.localizedCaseInsensitiveContains(q)
-                    || item.sourceApp.localizedCaseInsensitiveContains(q)
-                    || item.board.localizedCaseInsensitiveContains(q)
-                if !hit { continue }
+        result.reserveCapacity(min(cap, 128))
+        while result.count < cap {
+            let rc = sqlite3_step(s)
+            if rc == SQLITE_ROW {
+                // 先只解密用于过滤/展示的轻量文本字段；未命中的行不解密缩略图等二进制
+                let id = sqliteText(s, 0)
+                let kind = ItemKind(rawValue: Int(sqlite3_column_int64(s, 1))) ?? .text
+                let text = crypto.decryptString(sqliteText(s, 3))
+                let ocrText = crypto.decryptString(sqliteText(s, 4))
+                let name = crypto.decryptString(sqliteText(s, 8))
+                let sourceApp = crypto.decryptString(sqliteText(s, 9))
+                let sourceBundle = crypto.decryptString(sqliteText(s, 10))
+                let rowBoard = columnCount > 13 ? crypto.decryptString(sqliteText(s, 13)) : ""
+                if let b = board, !b.isEmpty, rowBoard != b { continue }
+                if !q.isEmpty {
+                    let hit = text.localizedCaseInsensitiveContains(q)
+                        || ocrText.localizedCaseInsensitiveContains(q)
+                        || name.localizedCaseInsensitiveContains(q)
+                        || sourceApp.localizedCaseInsensitiveContains(q)
+                        || rowBoard.localizedCaseInsensitiveContains(q)
+                    if !hit { continue }
+                }
+                let imageData = includeBlobs
+                    ? blobColumn(s, 5).flatMap { crypto.decryptData($0) } : nil
+                let richData = includeBlobs && columnCount > 14
+                    ? blobColumn(s, 14).flatMap { crypto.decryptData($0) } : nil
+                let richType = columnCount > 15 ? crypto.decryptString(sqliteText(s, 15)) : ""
+                let thumbData = columnCount > 16
+                    ? blobColumn(s, 16).flatMap { crypto.decryptData($0) } : nil
+                result.append(ClipboardItem(
+                    id: id, kind: kind, text: text, ocrText: ocrText,
+                    imageData: imageData,
+                    imageWidth: Int(sqlite3_column_int64(s, 6)),
+                    imageHeight: Int(sqlite3_column_int64(s, 7)),
+                    name: name, sourceApp: sourceApp, sourceBundle: sourceBundle,
+                    createdAt: sqlite3_column_double(s, 11),
+                    pinned: sqlite3_column_int64(s, 12) != 0,
+                    board: rowBoard, richData: richData, richType: richType,
+                    thumbnailData: thumbData))
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw StoreError.execFailed("\(sql) | step: " + String(cString: sqlite3_errmsg(db)))
             }
-            result.append(item)
-            if result.count >= max(1, limit) { break }
         }
         return result
     }

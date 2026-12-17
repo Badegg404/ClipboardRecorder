@@ -239,8 +239,7 @@ struct ItemRowView: View {
 
     @ViewBuilder private var itemMenu: some View {
         Group {
-            Button("粘贴") { controller?.pasteItem(item) }
-            Button("复制到剪贴板") { controller?.copyItem(item) }
+            Button("复制") { controller?.copyItem(item) }
             if item.kind == .link {
                 Button("在浏览器中打开") { controller?.openLink(item) }
             }
@@ -342,7 +341,7 @@ struct PanelView: View {
                     .background(Capsule().fill(AppTheme.accent.opacity(0.14)))
                 }
                 .buttonStyle(PlainButtonStyle())
-                .help("框选屏幕区域截图，自动复制并加入历史")
+                .help("框选屏幕区域截图，自动复制并加入历史（快捷键可在设置自定义）")
                 boardMenu
             }
             searchBar
@@ -663,12 +662,12 @@ struct PanelView: View {
             }
             .frame(maxHeight: .infinity)
 
-            // 操作按钮区
+            // 操作按钮区：最高优先级是复制，双击/回车仍可粘贴
             HStack(spacing: 8) {
-                Button(action: { controller?.pasteItem(item) }) {
+                Button(action: { controller?.copyItem(item) }) {
                     HStack(spacing: 5) {
-                        Image(systemName: "arrow.down.doc.fill").font(.system(size: 11.5, weight: .semibold))
-                        Text("粘贴").font(.system(size: 12.5, weight: .semibold))
+                        Image(systemName: "doc.on.doc.fill").font(.system(size: 11.5, weight: .semibold))
+                        Text("复制").font(.system(size: 12.5, weight: .semibold))
                     }
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -678,7 +677,6 @@ struct PanelView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
 
-                detailButton("复制", icon: "doc.on.doc") { controller?.copyItem(item) }
                 if item.kind == .link {
                     detailButton("打开", icon: "safari") { controller?.openLink(item) }
                 }
@@ -777,6 +775,8 @@ struct PanelView: View {
                              tint: model.multiMode ? AppTheme.accent : .primary)
                 FooterButton(icon: model.paused ? "play.circle.fill" : "pause.circle",
                              tip: model.paused ? "继续" : "暂停", action: { controller?.togglePause() })
+                FooterButton(icon: "camera.viewfinder", tip: "区域截图（快捷键可在设置自定义）",
+                             action: { controller?.startScreenshot() }, tint: AppTheme.accent)
                 FooterButton(icon: "chart.bar.xaxis", tip: "统计", action: { controller?.openStats() })
                 FooterButton(icon: "gearshape", tip: "设置", action: { controller?.openSettings() })
                 FooterButton(icon: "power", tip: "退出", action: { controller?.quitApp() }, tint: .red)

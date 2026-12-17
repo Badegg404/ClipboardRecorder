@@ -406,19 +406,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 热键与设置联动
 
-    /// 注册全局热键；返回是否成功。失败（组合被占用等）时菜单/设置页会给出提示
+    /// 注册全局热键（面板 + 截图）；返回面板热键是否成功。失败（组合被占用等）时菜单/设置页会给出提示
     @discardableResult
     func installHotkey() -> Bool {
         Hotkey.uninstallAll()
-        let ok = Hotkey.install(keyCode: UInt32(settings.hotkeyKeyCode),
-                                flags: settings.hotkeyFlags, id: 1) { [weak self] in
+        let panelOK = Hotkey.install(keyCode: UInt32(settings.hotkeyKeyCode),
+                                     flags: settings.hotkeyFlags, id: 1) { [weak self] in
             self?.togglePanel()
         }
-        settings.hotkeyAvailable = ok
-        if !ok {
-            panel.showToast("热键注册失败：与其他应用冲突，请到设置重新录制")
+        let shotOK = Hotkey.install(keyCode: UInt32(settings.screenshotHotkeyKeyCode),
+                                    flags: settings.screenshotHotkeyFlags, id: 2) { [weak self] in
+            self?.panel.startScreenshot()
         }
-        return ok
+        settings.hotkeyAvailable = panelOK
+        settings.screenshotHotkeyAvailable = shotOK
+        if !panelOK {
+            panel.showToast("打开面板热键注册失败：与其他应用冲突，请到设置重新录制")
+        } else if !shotOK {
+            panel.showToast("截图热键注册失败：与其他应用冲突，请到设置重新录制")
+        }
+        return panelOK
     }
 
     private func observeSettingsChanges() {
@@ -436,12 +443,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.panel.refreshAppearance()
         }.store(in: &cancellables)
 
-        // 录制快捷键时 keyCode 与 flags 会先后赋值，防抖合并为一次注册；
+        // 录制快捷键时 keyCode 与 flags 会先后赋值，防抖合并为一次注册（面板热键与截图热键任一变化都重新注册）；
         // dropFirst 跳过初始值（启动时已显式注册一次，避免重复卸载/注册）
-        settings.$hotkeyKeyCode.combineLatest(settings.$hotkeyFlags)
+        settings.$hotkeyKeyCode.combineLatest(settings.$hotkeyFlags,
+                                               settings.$screenshotHotkeyKeyCode,
+                                               settings.$screenshotHotkeyFlags)
             .dropFirst()
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
-            .sink { [weak self] (_: (UInt, UInt)) in
+            .sink { [weak self] _ in
                 self?.installHotkey()
                 self?.rebuildMenu()
             }.store(in: &cancellables)

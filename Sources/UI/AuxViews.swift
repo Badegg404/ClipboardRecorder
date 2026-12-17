@@ -67,25 +67,26 @@ func hotkeyDisplayString(keyCode: UInt, flags: UInt) -> String {
 
 /// 快捷键录制器：按下任意「修饰键 + 普通键」即录制完成；Esc 取消
 struct HotkeyRecorder: NSViewRepresentable {
-    let settings: Settings
     @Binding var recording: Bool
+    let onRecord: (UInt, UInt) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(settings: settings, recording: $recording) }
+    func makeCoordinator() -> Coordinator { Coordinator(recording: $recording, onRecord: onRecord) }
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.onRecord = onRecord
         if recording && !context.coordinator.active { context.coordinator.start() }
         else if !recording && context.coordinator.active { context.coordinator.stop() }
     }
 
     final class Coordinator: NSObject {
-        let settings: Settings
         @Binding var recording: Bool
+        var onRecord: (UInt, UInt) -> Void
         var active = false
         private var monitor: Any?
 
-        init(settings: Settings, recording: Binding<Bool>) {
-            self.settings = settings
+        init(recording: Binding<Bool>, onRecord: @escaping (UInt, UInt) -> Void) {
             self._recording = recording
+            self.onRecord = onRecord
         }
         func start() {
             guard monitor == nil else { return }
@@ -100,8 +101,7 @@ struct HotkeyRecorder: NSViewRepresentable {
                 guard !mods.isEmpty, e.keyCode != 48 else { return e }  // 需要修饰键；Tab(48) 忽略
                 // 至少包含 ⌘/⌥/⌃ 之一，避免仅 Shift+字母 被注册为全局热键拦截日常输入
                 guard mods.contains(.command) || mods.contains(.option) || mods.contains(.control) else { return e }
-                self.settings.hotkeyKeyCode = UInt(e.keyCode)
-                self.settings.hotkeyFlags = mods.rawValue
+                self.onRecord(UInt(e.keyCode), mods.rawValue)
                 self.recording = false
                 return nil
             }
@@ -128,6 +128,7 @@ struct SettingsView: View {
     let onExportHistory: () -> Void
     let onImportHistory: () -> Void
     @State private var recordingHotkey = false
+    @State private var recordingScreenshotHotkey = false
     @State private var addIgnoreText = ""
     // 自定义天数/条数的输入草稿：清空输入框时不会把设置重置为 0 导致清理方式跳回「不自动清理」
     @State private var customDaysSelected = false
@@ -177,6 +178,7 @@ struct SettingsView: View {
         // 关闭设置窗口时停止快捷键录制，避免残留的本地键盘监听继续拦截其他窗口输入
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
             recordingHotkey = false
+            recordingScreenshotHotkey = false
         }
     }
 
@@ -408,26 +410,59 @@ struct SettingsView: View {
         })
     }
 
-    private var hotkeySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func hotkeyRow(title: String, display: String, isRecording: Bool, available: Bool,
+                           warning: String, toggle: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("打开面板快捷键").font(.system(size: 12.5))
-                Text(hotkeyDisplayString(keyCode: settings.hotkeyKeyCode, flags: settings.hotkeyFlags))
+                Text(title).font(.system(size: 12.5))
+                Text(display)
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6).fill(AppTheme.accent.opacity(0.16)))
                     .foregroundColor(AppTheme.accent)
-                Button(recordingHotkey ? "按快捷键…（Esc 取消）" : "录制") {
-                    recordingHotkey.toggle()
-                }
-                .controlSize(.small)
+                Button(isRecording ? "按快捷键…（Esc 取消）" : "录制", action: toggle)
+                    .controlSize(.small)
             }
-            if !settings.hotkeyAvailable {
-                Text("⚠️ 热键当前无法注册（可能被其他应用占用），录制新组合后自动重试。")
+            if !available {
+                Text(warning)
                     .font(.caption).foregroundColor(.red)
             }
-            HotkeyRecorder(settings: settings, recording: $recordingHotkey)
-                .frame(width: 0, height: 0)
+        }
+    }
+
+    private var hotkeySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            hotkeyRow(title: "打开面板快捷键",
+                      display: hotkeyDisplayString(keyCode: settings.hotkeyKeyCode, flags: settings.hotkeyFlags),
+                      isRecording: recordingHotkey,
+                      available: settings.hotkeyAvailable,
+                      warning: "⚠️ 热键当前无法注册（可能被其他应用占用），录制新组合后自动重试。") {
+                recordingScreenshotHotkey = false
+                recordingHotkey.toggle()
+            }
+            HotkeyRecorder(recording: $recordingHotkey) { code, flags in
+                settings.hotkeyKeyCode = code
+                settings.hotkeyFlags = flags
+            }
+            .frame(width: 0, height: 0)
+
+            hotkeyRow(title: "区域截图快捷键",
+                      display: hotkeyDisplayString(keyCode: settings.screenshotHotkeyKeyCode,
+                                                   flags: settings.screenshotHotkeyFlags),
+                      isRecording: recordingScreenshotHotkey,
+                      available: settings.screenshotHotkeyAvailable,
+                      warning: "⚠️ 截图热键当前无法注册（可能被其他应用占用），录制新组合后自动重试。") {
+                recordingHotkey = false
+                recordingScreenshotHotkey.toggle()
+            }
+            HotkeyRecorder(recording: $recordingScreenshotHotkey) { code, flags in
+                settings.screenshotHotkeyKeyCode = code
+                settings.screenshotHotkeyFlags = flags
+            }
+            .frame(width: 0, height: 0)
+            Text("截图快捷键在任意应用下都可直接唤起框选截图，默认 ⇧⌥S。")
+                .font(.caption).foregroundColor(.secondary)
+
             Toggle("有辅助功能权限时自动粘贴（模拟 ⌘V）", isOn: $settings.pasteSimulate)
                 .toggleStyle(CheckboxToggleStyle())
             Toggle("粘贴后恢复原剪贴板", isOn: $settings.restoreClipboard)

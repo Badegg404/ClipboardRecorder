@@ -125,10 +125,14 @@ func suiteSettingsRoundtrip() throws {
     try assertEqual(s1.retentionCount, 0, "默认不限条数")
     try assertEqual(s1.hotkeyKeyCode, 9, "默认热键 V")
     try assertTrue(s1.hotkeyFlags == (NSEventModifierFlagsCommand | NSEventModifierFlagsShift), "默认 ⇧⌘")
+    try assertEqual(s1.screenshotHotkeyKeyCode, 1, "默认截图热键 S")
+    try assertTrue(s1.screenshotHotkeyFlags == (NSEventModifierFlagsShift | NSEventModifierFlagsOption), "默认截图热键 ⇧⌥")
     s1.retentionDays = 7
     s1.retentionCount = 50
     s1.hotkeyKeyCode = 15
     s1.hotkeyFlags = NSEventModifierFlagsCommand | NSEventModifierFlagsOption
+    s1.screenshotHotkeyKeyCode = 17
+    s1.screenshotHotkeyFlags = NSEventModifierFlagsCommand | NSEventModifierFlagsControl | NSEventModifierFlagsShift
     s1.pasteSimulate = false
     s1.paused = true
     s1.ignoreApps = ["com.a", "com.b"]
@@ -141,6 +145,10 @@ func suiteSettingsRoundtrip() throws {
     try assertEqual(s2.retentionCount, 50)
     try assertEqual(s2.hotkeyKeyCode, 15)
     try assertEqual(s2.hotkeyFlags, NSEventModifierFlagsCommand | NSEventModifierFlagsOption)
+    try assertEqual(s2.screenshotHotkeyKeyCode, 17, "截图热键 keyCode 持久化")
+    try assertEqual(s2.screenshotHotkeyFlags,
+                    NSEventModifierFlagsCommand | NSEventModifierFlagsControl | NSEventModifierFlagsShift,
+                    "截图热键修饰键持久化")
     try assertEqual(s2.pasteSimulate, false)
     try assertEqual(s2.paused, true)
     try assertEqual(s2.ignoreApps, ["com.a", "com.b"])

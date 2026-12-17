@@ -286,9 +286,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// 区域截图：隐藏面板 → 调起系统交互式框选 → 结果写入系统剪贴板并进入历史
     func startScreenshot() {
         guard !capturingScreen else { return }
+        if isPreviewVisible { closeImagePreview() }
         capturingScreen = true
         let wasVisible = panel.isVisible
-        let targetApp = previousApp
+        // 面板内点击截图用展示前记录的应用；全局快捷键触发时面板未打开，取当前前台应用
+        let targetApp = wasVisible ? previousApp : NSWorkspace.shared.frontmostApplication
         let changeBeforeCapture = pasteboard.changeCount
         onScreenshotActivityChanged?(true)   // 暂停定时轮询，避免截图写入剪贴板时被提前消费
         hide()

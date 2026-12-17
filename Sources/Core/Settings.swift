@@ -10,6 +10,8 @@ final class Settings: ObservableObject {
         static let retentionCount = "retentionCount"
         static let hotkeyKeyCode = "hotkeyKeyCode"
         static let hotkeyFlags = "hotkeyFlags"
+        static let screenshotHotkeyKeyCode = "screenshotHotkeyKeyCode"
+        static let screenshotHotkeyFlags = "screenshotHotkeyFlags"
         static let pasteSimulate = "pasteSimulate"
         static let paused = "paused"
         static let ignoreApps = "ignoreApps"
@@ -37,6 +39,9 @@ final class Settings: ObservableObject {
     // 全局快捷键（NSEvent keyCode + ModifierFlags.rawValue）
     @Published var hotkeyKeyCode: UInt { didSet { defaults.set(Int(hotkeyKeyCode), forKey: Keys.hotkeyKeyCode) } }
     @Published var hotkeyFlags: UInt { didSet { defaults.set(Int(hotkeyFlags), forKey: Keys.hotkeyFlags) } }
+    // 区域截图全局快捷键（默认 ⇧⌥S，可在设置中自定义）
+    @Published var screenshotHotkeyKeyCode: UInt { didSet { defaults.set(Int(screenshotHotkeyKeyCode), forKey: Keys.screenshotHotkeyKeyCode) } }
+    @Published var screenshotHotkeyFlags: UInt { didSet { defaults.set(Int(screenshotHotkeyFlags), forKey: Keys.screenshotHotkeyFlags) } }
     // 有权限时模拟 Cmd+V；否则仅复制到剪贴板
     @Published var pasteSimulate: Bool { didSet { defaults.set(pasteSimulate, forKey: Keys.pasteSimulate) } }
     // 暂停记录
@@ -64,6 +69,7 @@ final class Settings: ObservableObject {
     @Published var clearOnQuit: Bool { didSet { defaults.set(clearOnQuit, forKey: Keys.clearOnQuit) } }
     // 运行期状态：全局热键是否注册成功（不持久化，供设置页实时提示）
     @Published var hotkeyAvailable = true
+    @Published var screenshotHotkeyAvailable = true
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -72,6 +78,8 @@ final class Settings: ObservableObject {
             Keys.retentionCount: 0,
             Keys.hotkeyKeyCode: 9,          // V
             Keys.hotkeyFlags: Int(NSEventModifierFlagsCommand | NSEventModifierFlagsShift),
+            Keys.screenshotHotkeyKeyCode: 1, // S
+            Keys.screenshotHotkeyFlags: Int(NSEventModifierFlagsShift | NSEventModifierFlagsOption),
             Keys.pasteSimulate: true,
             Keys.paused: false,
             Keys.ignoreApps: [String](),
@@ -90,6 +98,8 @@ final class Settings: ObservableObject {
         retentionCount = defaults.integer(forKey: Keys.retentionCount)
         hotkeyKeyCode = UInt(defaults.integer(forKey: Keys.hotkeyKeyCode))
         hotkeyFlags = UInt(defaults.integer(forKey: Keys.hotkeyFlags))
+        screenshotHotkeyKeyCode = UInt(defaults.integer(forKey: Keys.screenshotHotkeyKeyCode))
+        screenshotHotkeyFlags = UInt(defaults.integer(forKey: Keys.screenshotHotkeyFlags))
         pasteSimulate = defaults.bool(forKey: Keys.pasteSimulate)
         paused = defaults.bool(forKey: Keys.paused)
         ignoreApps = defaults.stringArray(forKey: Keys.ignoreApps) ?? []

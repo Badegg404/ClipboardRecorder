@@ -150,7 +150,7 @@ struct SettingsView: View {
                     HStack(spacing: 10) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(AppTheme.warmGradient)
+                                .fill(AppTheme.accentGradient)
                                 .frame(width: 34, height: 34)
                             Image(systemName: "gearshape.fill")
                                 .font(.system(size: 15, weight: .semibold))
@@ -697,7 +697,7 @@ struct StatisticsView: View {
                                     GeometryReader { geo in
                                         ZStack(alignment: .leading) {
                                             Capsule().fill(Color.primary.opacity(0.07))
-                                            Capsule().fill(AppTheme.warmGradient)
+                                            Capsule().fill(AppTheme.accentGradient)
                                                 .frame(width: max(4, geo.size.width * CGFloat(entry.count) / CGFloat(maxDay)))
                                         }
                                     }

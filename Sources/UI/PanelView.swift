@@ -1,24 +1,24 @@
 import AppKit
 import SwiftUI
 
-/// 全局视觉主题：暖橙珊瑚强调色 + 深色玻璃质感背景
+/// 全局视觉主题：晴空蓝强调色（与新版蓝色图标一致）+ 蓝调玻璃质感背景
 enum AppTheme {
-    static let accent = Color(red: 1.0, green: 0.55, blue: 0.32)
-    static let accentDeep = Color(red: 0.93, green: 0.36, blue: 0.23)
+    static let accent = Color(red: 0.29, green: 0.60, blue: 1.0)
+    static let accentDeep = Color(red: 0.15, green: 0.35, blue: 0.82)
     static let teal = Color(red: 0.28, green: 0.78, blue: 0.72)
     static let violet = Color(red: 0.66, green: 0.52, blue: 1.0)
     static let blue = Color(red: 0.36, green: 0.62, blue: 1.0)
-    static let warmGradient = LinearGradient(gradient: Gradient(colors: [accent, accentDeep]),
-                                             startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let accentGradient = LinearGradient(gradient: Gradient(colors: [accent, accentDeep]),
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)
 
     static func background(_ scheme: ColorScheme) -> LinearGradient {
         if scheme == .dark {
-            return LinearGradient(gradient: Gradient(colors: [Color(red: 0.115, green: 0.12, blue: 0.155),
-                                                              Color(red: 0.07, green: 0.075, blue: 0.10)]),
+            return LinearGradient(gradient: Gradient(colors: [Color(red: 0.085, green: 0.115, blue: 0.18),
+                                                              Color(red: 0.045, green: 0.06, blue: 0.11)]),
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        return LinearGradient(gradient: Gradient(colors: [Color(red: 0.99, green: 0.975, blue: 0.96),
-                                                          Color(red: 0.94, green: 0.935, blue: 0.95)]),
+        return LinearGradient(gradient: Gradient(colors: [Color(red: 0.965, green: 0.978, blue: 0.995),
+                                                          Color(red: 0.915, green: 0.94, blue: 0.985)]),
                               startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
@@ -35,7 +35,7 @@ enum AppTheme {
         case .text: return blue
         case .link: return teal
         case .image: return violet
-        case .file: return accent
+        case .file: return accentDeep
         }
     }
 
@@ -308,7 +308,7 @@ struct PanelView: View {
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(AppTheme.warmGradient)
+                        .fill(AppTheme.accentGradient)
                         .frame(width: 30, height: 30)
                     Image(systemName: "doc.on.clipboard.fill")
                         .font(.system(size: 14, weight: .semibold))
@@ -413,7 +413,7 @@ struct PanelView: View {
                         .background(
                             Group {
                                 if model.kindFilter == f {
-                                    Capsule().fill(AppTheme.warmGradient)
+                                    Capsule().fill(AppTheme.accentGradient)
                                 } else {
                                     Capsule().fill(Color.primary.opacity(0.06))
                                 }
@@ -673,7 +673,7 @@ struct PanelView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(AppTheme.warmGradient))
+                        .fill(AppTheme.accentGradient))
                 }
                 .buttonStyle(PlainButtonStyle())
 
@@ -820,7 +820,7 @@ struct PillButtonStyle: ButtonStyle {
             .background(
                 Group {
                     if isSelected {
-                        Capsule().fill(AppTheme.warmGradient)
+                        Capsule().fill(AppTheme.accentGradient)
                     } else {
                         Capsule().fill(Color.primary.opacity(0.07))
                     }

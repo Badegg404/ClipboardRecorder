@@ -21,6 +21,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     let model = PanelModel()
     let onOpenSettings: () -> Void
     let onOpenStats: () -> Void
+    let onCheckUpdates: () -> Void
 
     private var panel: NSPanel!
     private var keyMonitor: Any?
@@ -55,13 +56,15 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     init(store: Store, settings: Settings, history: HistoryManager,
          pasteboard: PasteboardProviding,
-         onOpenSettings: @escaping () -> Void, onOpenStats: @escaping () -> Void) {
+         onOpenSettings: @escaping () -> Void, onOpenStats: @escaping () -> Void,
+         onCheckUpdates: @escaping () -> Void) {
         self.store = store
         self.settings = settings
         self.history = history
         self.pasteboard = pasteboard
         self.onOpenSettings = onOpenSettings
         self.onOpenStats = onOpenStats
+        self.onCheckUpdates = onCheckUpdates
         super.init()
         buildPanel()
         setUpMonitors()
@@ -1012,6 +1015,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func openSettings() { onOpenSettings() }
     func openStats() { onOpenStats() }
+    func checkUpdates() { onCheckUpdates() }
     func quitApp() { NSApp.terminate(nil) }
 
     // MARK: - 对话框

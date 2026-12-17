@@ -68,7 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel = PanelController(store: store, settings: settings, history: history,
                                 pasteboard: SystemPasteboard(),
                                 onOpenSettings: { [weak self] in self?.showSettings() },
-                                onOpenStats: { [weak self] in self?.showStats() })
+                                onOpenStats: { [weak self] in self?.showStats() },
+                                onCheckUpdates: { [weak self] in self?.checkUpdates() })
         panel.statusButton = statusItem.button
         monitor = ClipboardMonitor(pasteboard: SystemPasteboard(), history: history) { [weak self] _ in
             self?.panel.dataDidChange()

@@ -1,7 +1,7 @@
 {
-  "version": "1.1.4",
-  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.4/ClipboardRecorder-1.1.4.zip",
-  "sha256": "2b4d2f9f919452bf950909237401527aec85dec5fc1c4950c74c1fb5f9a71d38",
-  "notes": "性能优化：列表查询改为流式按需解密并提前截断，面板隐藏时不再随每次复制刷新，复用未变化的列表缓存，优化缩略图与大图元数据读取",
+  "version": "1.1.5",
+  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.5/ClipboardRecorder-1.1.5.zip",
+  "sha256": "bbe95c90bce7d9352774314dccce3c00c527a1fe4a7d7458307255f9e792c587",
+  "notes": "面板底部新增检查更新按钮",
   "minOS": "13.0"
 }

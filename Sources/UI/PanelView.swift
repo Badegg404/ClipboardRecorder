@@ -778,6 +778,8 @@ struct PanelView: View {
                 FooterButton(icon: "camera.viewfinder", tip: "区域截图（快捷键可在设置自定义）",
                              action: { controller?.startScreenshot() }, tint: AppTheme.accent)
                 FooterButton(icon: "chart.bar.xaxis", tip: "统计", action: { controller?.openStats() })
+                FooterButton(icon: "arrow.triangle.2.circlepath", tip: "检查更新",
+                             action: { controller?.checkUpdates() }, tint: AppTheme.accent)
                 FooterButton(icon: "gearshape", tip: "设置", action: { controller?.openSettings() })
                 FooterButton(icon: "power", tip: "退出", action: { controller?.quitApp() }, tint: .red)
             }

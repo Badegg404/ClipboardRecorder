@@ -292,18 +292,18 @@ final class PanelController: NSObject, NSWindowDelegate {
         if CGPreflightScreenCaptureAccess() { return true }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "需要录屏权限并重启应用"
-        alert.informativeText = "macOS 的录屏权限在首次允许后，需要退出并重新打开应用才会生效。\n请到「系统设置 → 隐私与安全性 → 录屏与系统录音」确认已打开「剪贴簿」；若开关看似已打开仍无效，请把「剪贴簿」那一项先关闭再打开（或点减号移除后重新授权），然后点击「重启应用」。"
-        alert.addButton(withTitle: "重启应用")
+        alert.messageText = "需要先开启录屏权限"
+        alert.informativeText = "请点击「打开系统设置」，在「隐私与安全性 → 录屏与系统录音」中把「剪贴簿」开关打开（若开关原本已打开仍无效，请先关闭再打开，或选中后点减号移除再回到应用点截图重新授权）。\n开启后回到这里点击「我已授权，重启应用」，权限才会生效。"
         alert.addButton(withTitle: "打开系统设置")
+        alert.addButton(withTitle: "我已授权，重启应用")
         alert.addButton(withTitle: "取消")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            relaunchForPermission()
-        case .alertSecondButtonReturn:
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                 NSWorkspace.shared.open(url)
             }
+        case .alertSecondButtonReturn:
+            relaunchForPermission()
         default:
             break
         }

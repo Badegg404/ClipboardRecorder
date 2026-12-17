@@ -1,7 +1,7 @@
 {
-  "version": "1.1.1",
-  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.1/ClipboardRecorder-1.1.1.zip",
-  "sha256": "3d99d65662244785695d587db3d6ee10777c8810d2fa712a3b325601b1cddf6c",
-  "notes": "修复截图录屏权限：授权后引导重启生效，避免反复弹系统提示；改用持久自签名证书，后续在线更新不再重置录屏权限",
+  "version": "1.1.2",
+  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.2/ClipboardRecorder-1.1.2.zip",
+  "sha256": "68591f2f6037b08759c853c75eacac4b4a6ddd64cb05c0083d40de88b4641b19",
+  "notes": "优化录屏权限引导：默认先打开系统设置开关，确认授权后再重启应用，避免反复重启",
   "minOS": "13.0"
 }

@@ -1,7 +1,7 @@
 {
   "version": "1.1.0",
   "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.0/ClipboardRecorder-1.1.0.zip",
-  "sha256": "ab2d2d95e5108a83d23d6518247f64293474b5870dd6a26b851ab3fb64955704",
+  "sha256": "5362d0995ee095470d3d60d9377b97ef793948e694ab0b9ea0dab24952579960",
   "notes": "剪贴簿 1.1.0：统一复制优先操作区、底部截图按钮与可自定义截图快捷键；全功能内测修复、区域截图、富文本/文件支持、加密存储、隐私锁与新版蓝色图标；支持在线一键升级",
   "minOS": "13.0"
 }

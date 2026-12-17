@@ -4,7 +4,7 @@ import Foundation
 setvbuf(stdout, nil, _IONBF, 0)  // 无缓冲输出，崩溃时保留现场
 
 print("========================================")
-print(" 剪贴板记录器 · 逻辑测试（存储/去重/搜索/过滤/排序/清理/隐私）")
+print(" 剪贴簿 · 逻辑测试（存储/去重/搜索/过滤/排序/清理/隐私）")
 print("========================================")
 TestContext.run("历史存储 CRUD（增删改查）", suiteStoreCRUD)
 TestContext.run("去重与置顶", suiteDedup)
@@ -20,4 +20,9 @@ TestContext.run("链接识别/指纹/版本比较", suiteLinkFnv)
 TestContext.run("设置读写", suiteSettingsRoundtrip)
 TestContext.run("更新清单解析（sha256 必填）", suiteUpdaterManifest)
 TestContext.run("敏感内容保护检测", suiteSensitiveText)
+TestContext.run("几天后再次复制重新置顶", suiteRecopyAfterDays)
+TestContext.run("数据库落盘加密", suiteEncryptionAtRest)
+TestContext.run("分组/富文本/文件与导入导出", suiteBoardsAndArchive)
+TestContext.run("扩展敏感内容模式", suiteSensitivePatterns)
+TestContext.run("内测回归（分组搜索/富文本/导入/键码/权限/密文）", suiteInternalAuditRegressions)
 exit(Int32(TestContext.summary()))

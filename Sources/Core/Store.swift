@@ -1,26 +1,42 @@
 import Foundation
 import SQLite3
 
-enum StoreError: Error {
+enum StoreError: Error, LocalizedError {
     case openFailed
     case execFailed(String)
     case notFound
+    case duplicate
+
+    var errorDescription: String? {
+        switch self {
+        case .openFailed: return "无法打开数据库"
+        case .execFailed(let msg): return msg
+        case .notFound: return "条目不存在"
+        case .duplicate: return "已有相同内容"
+        }
+    }
 }
 
-/// SQLite 存储：历史条目 CRUD、去重、搜索、过滤、排序、按时间清理、按条数清理、统计
-/// content_hash 唯一约束实现全局去重；add() 遇到重复时置顶并刷新时间戳
+/// SQLite 存储：历史条目 CRUD、去重、搜索、过滤、排序、清理、统计、分组与落盘加密。
+/// content_hash 唯一约束实现全局去重；add() 遇到重复时刷新原条目的时间戳与来源并置顶。
+/// 所有文本与二进制字段在落盘前经 CryptoBox AES-GCM 加密，搜索与统计在解密后的内存数据上完成。
 final class Store {
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "clipboard.store")
+    private let crypto: CryptoBox
 
+    /// 内容指纹：文本走 SHA-256（不落原文），图片走 FNV-1a 内容哈希
     static func contentHash(kind: ItemKind, text: String, imageData: Data?) -> String {
         switch kind {
-        case .text, .link: return text
+        case .text, .link, .file: return "txt:" + CryptoBox.contentDigest(text)
         case .image: return "img:" + String(fnv1a64(imageData ?? Data()), radix: 16)
         }
     }
 
     init(path: String) throws {
+        let keyURL = URL(fileURLWithPath: path).deletingLastPathComponent()
+            .appendingPathComponent(".clip_key")
+        crypto = CryptoBox(keyFile: keyURL)
         var handle: OpaquePointer?
         guard sqlite3_open(path, &handle) == SQLITE_OK, let h = handle else {
             throw StoreError.openFailed
@@ -28,9 +44,7 @@ final class Store {
         db = h
         try exec("PRAGMA journal_mode=WAL;")
         try exec("PRAGMA synchronous=NORMAL;")
-        // 多进程/多实例写等待：SQLITE_BUSY 时最多等 3s 而不是立即报错
         try exec("PRAGMA busy_timeout = 3000;")
-        // 注意：exec() 每调用只执行第一条语句，建表/索引必须逐条执行
         try exec("""
         CREATE TABLE IF NOT EXISTS items(
             id TEXT PRIMARY KEY,
@@ -54,33 +68,34 @@ final class Store {
         try runMigrations()
     }
 
-    /// 版本化迁移：以 PRAGMA user_version 记录 schema 版本，未来改表结构在此按序追加
+    /// 版本化迁移：以 PRAGMA user_version 记录 schema 版本
     private func runMigrations() throws {
         var version = currentSchemaVersion()
-        if version < 1 {
-            // v1 = 初始表结构（上方 CREATE 已覆盖），标记版本即可
-            try exec("PRAGMA user_version = 1;")
-            version = 1
-        }
+        if version < 1 { try exec("PRAGMA user_version = 1;"); version = 1 }
         if version < 2 {
-            // v2：FTS5 全文搜索（trigram tokenizer，大小写不敏感，≥3 字符子串匹配）
-            try exec("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
-                text, ocr_text, name, tokenize='trigram case_sensitive 0'
-            );
-            """)
-            try createFtsTriggers()
-            try executFtsRebuild()
-            try exec("PRAGMA user_version = 2;")
-            version = 2
+            // 历史版本曾使用 FTS5；v4 起改为内存搜索，这里仅推进版本号保持升级链路连续
+            try exec("PRAGMA user_version = 2;"); version = 2
         }
         if version < 3 {
-            // v3：补偿早期版本 exec() 多语句缺陷——只创建了 INSERT 触发器、UPDATE/DELETE 触发器与
-            // 索引缺失；全量重建触发器并回填，保证任何历史库状态收敛到一致
-            try createFtsTriggers()
-            try executFtsRebuild()
-            try exec("PRAGMA user_version = 3;")
-            version = 3
+            try exec("PRAGMA user_version = 3;"); version = 3
+        }
+        if version < 4 {
+            // v4：新增分组/富文本/缩略图字段，放弃明文 FTS 触发器，并把历史明文数据加密回写
+            for column in [
+                "ALTER TABLE items ADD COLUMN board TEXT NOT NULL DEFAULT '';",
+                "ALTER TABLE items ADD COLUMN rich_data BLOB;",
+                "ALTER TABLE items ADD COLUMN rich_type TEXT NOT NULL DEFAULT '';",
+                "ALTER TABLE items ADD COLUMN thumb_data BLOB;",
+            ] {
+                try? exec(column)
+            }
+            for trigger in ["items_fts_ai", "items_fts_ad", "items_fts_au"] {
+                try? exec("DROP TRIGGER IF EXISTS \(trigger);")
+            }
+            try? exec("DROP TABLE IF EXISTS items_fts;")
+            try encryptLegacyRows()
+            try exec("PRAGMA user_version = 4;")
+            version = 4
         }
     }
 
@@ -93,32 +108,45 @@ final class Store {
         return v
     }
 
-    /// 创建 FTS 增量同步触发器（每条单独 exec，避免多语句只执行第一条）
-    private func createFtsTriggers() throws {
-        try exec("""
-        CREATE TRIGGER IF NOT EXISTS items_fts_ai AFTER INSERT ON items BEGIN
-            INSERT INTO items_fts(rowid, text, ocr_text, name)
-            VALUES (new.rowid, new.text, new.ocr_text, new.name);
-        END;
-        """)
-        try exec("""
-        CREATE TRIGGER IF NOT EXISTS items_fts_ad AFTER DELETE ON items BEGIN
-            DELETE FROM items_fts WHERE rowid = old.rowid;
-        END;
-        """)
-        try exec("""
-        CREATE TRIGGER IF NOT EXISTS items_fts_au AFTER UPDATE OF text, ocr_text, name ON items BEGIN
-            DELETE FROM items_fts WHERE rowid = old.rowid;
-            INSERT INTO items_fts(rowid, text, ocr_text, name)
-            VALUES (new.rowid, new.text, new.ocr_text, new.name);
-        END;
-        """)
-    }
-
-    /// 全量重建 FTS 索引（清空后从 items 回填；UPDATE/DELETE 触发器未就绪的库也必须收敛）
-    private func executFtsRebuild() throws {
-        try exec("DELETE FROM items_fts;")
-        try exec("INSERT INTO items_fts(rowid, text, ocr_text, name) SELECT rowid, text, ocr_text, name FROM items;")
+    /// 把旧版明文条目重写为加密字段 + 新式内容指纹。
+    /// 逐条读取/更新（避免一次性把超大图片全部读入内存），并用事务包裹提升批量迁移速度。
+    private func encryptLegacyRows() throws {
+        let ids = try queryRows("SELECT id FROM items", [], row: { self.sqliteText($0, 0) })
+        guard !ids.isEmpty else { return }
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            for id in ids {
+                guard let item = try fetchUnsynced(id: id) else { continue }
+                let hash = Self.contentHash(kind: item.kind, text: item.text, imageData: item.imageData)
+                let values: [BindValue] = [
+                    .text(hash), .text(crypto.encryptString(item.text)),
+                    .text(crypto.encryptString(item.ocrText)),
+                    .text(crypto.encryptString(item.name)),
+                    .text(crypto.encryptString(item.sourceApp)),
+                    .text(crypto.encryptString(item.sourceBundle)),
+                    .text(crypto.encryptString(item.board)),
+                    .blob(crypto.encryptData(item.imageData)),
+                    .blob(crypto.encryptData(item.richData)),
+                    .text(crypto.encryptString(item.richType)),
+                    .blob(crypto.encryptData(item.thumbnailData)),
+                    .text(item.id),
+                ]
+                do {
+                    try exec("""
+                    UPDATE items SET content_hash=?1, text=?2, ocr_text=?3, name=?4, source_app=?5,
+                    source_bundle=?6, board=?7, image_data=?8, rich_data=?9, rich_type=?10, thumb_data=?11
+                    WHERE id=?12
+                    """, values)
+                } catch {
+                    // 极少数旧库若存在新指纹冲突（如旧版文本/链接同文不同 hash），保留原记录跳过加密，避免旧库无法打开
+                    if sqlite3_errcode(db) != SQLITE_CONSTRAINT { throw error }
+                }
+            }
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
     }
 
     deinit {
@@ -132,21 +160,59 @@ final class Store {
     func add(_ item: ClipboardItem) throws -> ClipboardItem {
         try queue.sync {
             let hash = Self.contentHash(kind: item.kind, text: item.text, imageData: item.imageData)
+            // 已存在相同内容：刷新原条目的时间戳与来源并置顶（保留收藏/OCR/名称/分组）
+            if let existing = try fetchByHash(hash) {
+                return try bump(existing, with: item)
+            }
             do {
                 try insert(item, hash: hash)
                 return item
             } catch {
-                // 唯一约束 → 已有相同内容，置顶刷新时间
-                if let existing = try fetchByHash(hash) {
-                    let bumped = ClipboardItem(id: existing.id, kind: existing.kind, text: existing.text,
-                                               ocrText: existing.ocrText, imageData: existing.imageData,
-                                               imageWidth: existing.imageWidth, imageHeight: existing.imageHeight,
-                                               name: existing.name, sourceApp: existing.sourceApp,
-                                               sourceBundle: existing.sourceBundle, createdAt: item.createdAt,
-                                               pinned: existing.pinned)
-                    try exec("UPDATE items SET created_at = ?1 WHERE id = ?2", [.double(item.createdAt), .text(item.id)])
-                    return bumped
+                if sqlite3_errcode(db) == SQLITE_CONSTRAINT, let existing = try fetchByHash(hash) {
+                    return try bump(existing, with: item)
                 }
+                throw error
+            }
+        }
+    }
+
+    /// 重复复制时刷新原条目：时间戳置顶 + 更新最近来源；补齐原条目缺失的富文本/缩略图
+    private func bump(_ existing: ClipboardItem, with incoming: ClipboardItem) throws -> ClipboardItem {
+        let sourceApp = incoming.sourceApp.isEmpty ? existing.sourceApp : incoming.sourceApp
+        let sourceBundle = incoming.sourceBundle.isEmpty ? existing.sourceBundle : incoming.sourceBundle
+        let richData = existing.richData ?? incoming.richData
+        let richType = existing.richData != nil ? existing.richType : incoming.richType
+        let thumbnailData = existing.thumbnailData ?? incoming.thumbnailData
+        try exec("""
+        UPDATE items SET created_at = ?1, source_app = ?2, source_bundle = ?3,
+        rich_data = ?4, rich_type = ?5, thumb_data = ?6 WHERE id = ?7
+        """,
+                 [.double(incoming.createdAt), .text(crypto.encryptString(sourceApp)),
+                  .text(crypto.encryptString(sourceBundle)),
+                  .blob(crypto.encryptData(richData)), .text(crypto.encryptString(richType)),
+                  .blob(crypto.encryptData(thumbnailData)), .text(existing.id)])
+        var bumped = existing
+        bumped.createdAt = incoming.createdAt
+        bumped.sourceApp = sourceApp
+        bumped.sourceBundle = sourceBundle
+        bumped.richData = richData
+        bumped.richType = richType
+        bumped.thumbnailData = thumbnailData
+        return bumped
+    }
+
+    /// 按原样插入（导入备份 / 撤销删除用）：保留 id、时间戳与全部字段；若 id 或内容已存在则跳过，返回是否插入成功
+    @discardableResult
+    func insertIfAbsent(_ item: ClipboardItem) throws -> Bool {
+        try queue.sync {
+            if try fetchUnsynced(id: item.id) != nil { return false }
+            let hash = Self.contentHash(kind: item.kind, text: item.text, imageData: item.imageData)
+            if try fetchByHash(hash) != nil { return false }
+            do {
+                try insert(item, hash: hash)
+                return true
+            } catch {
+                if sqlite3_errcode(db) == SQLITE_CONSTRAINT { return false }
                 throw error
             }
         }
@@ -155,12 +221,16 @@ final class Store {
     private func insert(_ item: ClipboardItem, hash: String) throws {
         try exec("""
         INSERT INTO items(id, kind, content_hash, text, ocr_text, image_data, image_width, image_height,
-                          name, source_app, source_bundle, created_at, pinned)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
-        """, [.text(item.id), .int(Int64(item.kind.rawValue)), .text(hash), .text(item.text),
-              .text(item.ocrText), .blob(item.imageData), .int(Int64(item.imageWidth)),
-              .int(Int64(item.imageHeight)), .text(item.name), .text(item.sourceApp),
-              .text(item.sourceBundle), .double(item.createdAt), .int(item.pinned ? 1 : 0)])
+                          name, source_app, source_bundle, created_at, pinned, board, rich_data, rich_type, thumb_data)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+        """, [.text(item.id), .int(Int64(item.kind.rawValue)), .text(hash),
+              .text(crypto.encryptString(item.text)), .text(crypto.encryptString(item.ocrText)),
+              .blob(crypto.encryptData(item.imageData)), .int(Int64(item.imageWidth)),
+              .int(Int64(item.imageHeight)), .text(crypto.encryptString(item.name)),
+              .text(crypto.encryptString(item.sourceApp)), .text(crypto.encryptString(item.sourceBundle)),
+              .double(item.createdAt), .int(item.pinned ? 1 : 0), .text(crypto.encryptString(item.board)),
+              .blob(crypto.encryptData(item.richData)), .text(crypto.encryptString(item.richType)),
+              .blob(crypto.encryptData(item.thumbnailData))])
     }
 
     // MARK: - 查询
@@ -169,7 +239,6 @@ final class Store {
         try queue.sync { try fetchUnsynced(id: id) }
     }
 
-    /// 无锁版（须在 queue.sync 内调用）
     private func fetchUnsynced(id: String) throws -> ClipboardItem? {
         try queryRows("SELECT * FROM items WHERE id = ?1 LIMIT 1", [.text(id)], row: itemFromRow).first
     }
@@ -178,40 +247,70 @@ final class Store {
         try queryRows("SELECT * FROM items WHERE content_hash = ?1 LIMIT 1", [.text(hash)], row: itemFromRow).first
     }
 
-    /// 搜索 + 类型过滤；query 为空则返回最近记录。名称/正文/OCR 文本都参与匹配
-    func search(query: String, filter: FilterKind, limit: Int = 300) throws -> [ClipboardItem] {
+    /// 完整搜索（含图片/富文本数据），供测试与导出一致使用
+    func search(query: String, filter: FilterKind, limit: Int = 300, board: String? = nil) throws -> [ClipboardItem] {
         try queue.sync {
-            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            var sql = "SELECT * FROM items WHERE 1=1"
-            var binds: [BindValue] = []
-            if !q.isEmpty {
-                // ≥3 字符走 FTS5（trigram 子串匹配、大小写不敏感、索引加速）；
-                // 1-2 字符 trigram 无法索引（最小 3 字符），回退 LIKE（保留通配符转义语义）
-                if q.count >= 3 {
-                    sql += " AND rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?1)"
-                    binds.append(.text(Self.escapeFtsQuery(q)))
-                } else {
-                    let escaped = escapeLike(q)
-                    sql += " AND (text LIKE ?1 ESCAPE '!' OR ocr_text LIKE ?1 ESCAPE '!' OR name LIKE ?1 ESCAPE '!')"
-                    binds.append(.text("%" + escaped + "%"))
-                }
-            }
-            switch filter {
-            case .all: break
-            case .text, .link, .image:
-                sql += " AND kind = ?\(binds.count + 1)"
-                binds.append(.int(Int64(filter.rawValue - 1)))
-            case .pinned:
-                sql += " AND pinned = 1"
-            }
-            sql += " ORDER BY created_at DESC, rowid DESC LIMIT \(max(1, limit))"
-            return try queryRows(sql, binds, row: itemFromRow)
+            try searchUnsynced(query: query, filter: filter, limit: limit, board: board, includeBlobs: true)
         }
+    }
+
+    /// 列表查询：不加载 image_data / rich_data 大字段，只带缩略图，降低首屏内存与刷新耗时
+    func list(query: String, filter: FilterKind, limit: Int = 300, board: String? = nil) throws -> [ClipboardItem] {
+        try queue.sync {
+            try searchUnsynced(query: query, filter: filter, limit: limit, board: board, includeBlobs: false)
+        }
+    }
+
+    private func searchUnsynced(query: String, filter: FilterKind, limit: Int, board: String?,
+                                includeBlobs: Bool) throws -> [ClipboardItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var sql: String
+        if includeBlobs {
+            sql = "SELECT * FROM items WHERE 1=1"
+        } else {
+            sql = """
+            SELECT id, kind, '' AS content_hash, text, ocr_text, NULL AS image_data, image_width, image_height,
+                   name, source_app, source_bundle, created_at, pinned, board, NULL AS rich_data, rich_type, thumb_data
+            FROM items WHERE 1=1
+            """
+        }
+        var binds: [BindValue] = []
+        if let kind = filter.matchingKind {
+            sql += " AND kind = ?\(binds.count + 1)"
+            binds.append(.int(Int64(kind.rawValue)))
+        } else if filter == .pinned {
+            sql += " AND pinned = 1"
+        }
+        sql += " ORDER BY created_at DESC, rowid DESC"
+        let rows = try queryRows(sql, binds, row: itemFromRow)
+        // 文本字段已加密，分组与关键字过滤在解密后的内存数据上完成（大小写不敏感子串匹配）
+        var result: [ClipboardItem] = []
+        for item in rows {
+            if let b = board, !b.isEmpty, item.board != b { continue }
+            if !q.isEmpty {
+                let hit = item.text.localizedCaseInsensitiveContains(q)
+                    || item.ocrText.localizedCaseInsensitiveContains(q)
+                    || item.name.localizedCaseInsensitiveContains(q)
+                    || item.sourceApp.localizedCaseInsensitiveContains(q)
+                    || item.board.localizedCaseInsensitiveContains(q)
+                if !hit { continue }
+            }
+            result.append(item)
+            if result.count >= max(1, limit) { break }
+        }
+        return result
     }
 
     /// 最近条目（测试/去重置顶用）
     func recent(limit: Int = 50) throws -> [ClipboardItem] {
         try search(query: "", filter: .all, limit: limit)
+    }
+
+    /// 导出用：全部条目（含完整二进制数据）
+    func allItems() throws -> [ClipboardItem] {
+        try queue.sync {
+            try queryRows("SELECT * FROM items ORDER BY created_at DESC, rowid DESC", [], row: itemFromRow)
+        }
     }
 
     func count() throws -> Int {
@@ -220,33 +319,72 @@ final class Store {
         }
     }
 
+    /// 所有已使用的自定义分组名（去重排序）
+    func boards() throws -> [String] {
+        try queue.sync {
+            let rows = try queryRows("SELECT board FROM items", [], row: { self.crypto.decryptString(self.sqliteText($0, 0)) })
+            return Array(Set(rows.filter { !$0.isEmpty })).sorted { $0.localizedCompare($1) == .orderedAscending }
+        }
+    }
+
+    /// 尚未识别文字的图片 id（调用方逐条 fetch，避免一次性加载全部大图）
+    func imageIDsMissingOCR() throws -> [String] {
+        try queue.sync {
+            try queryRows("SELECT id FROM items WHERE kind = ?1 AND ocr_text = ''",
+                          [.int(Int64(ItemKind.image.rawValue))], row: { self.sqliteText($0, 0) })
+        }
+    }
+
+    /// 缺少缩略图的图片 id（旧数据补全用，避免一次性加载全部大图）
+    func imageIDsMissingThumbnail() throws -> [String] {
+        try queue.sync {
+            try queryRows("SELECT id FROM items WHERE kind = ?1 AND thumb_data IS NULL",
+                          [.int(Int64(ItemKind.image.rawValue))], row: { self.sqliteText($0, 0) })
+        }
+    }
+
     // MARK: - 更新
 
     func updateName(id: String, name: String) throws {
-        try update("UPDATE items SET name = ?1 WHERE id = ?2", [.text(name), .text(id)])
+        try update("UPDATE items SET name = ?1 WHERE id = ?2", [.text(crypto.encryptString(name)), .text(id)])
     }
 
-    /// 编辑文本内容（重算去重指纹；与已有内容冲突则抛错）
+    /// 编辑文本内容（重算类型与去重指纹；与已有内容冲突则抛 duplicate）
     func updateText(id: String, newText: String) throws {
         try queue.sync {
             guard let item = try fetchUnsynced(id: id) else { throw StoreError.notFound }
-            let hash = Self.contentHash(kind: item.kind, text: newText, imageData: item.imageData)
+            let newKind: ItemKind = item.kind == .image ? .image : (item.kind == .file ? .file : (isLinkString(newText) ? .link : .text))
+            let hash = Self.contentHash(kind: newKind, text: newText, imageData: item.imageData)
             do {
-                try exec("UPDATE items SET text = ?1, content_hash = ?2 WHERE id = ?3",
-                         [.text(newText), .text(hash), .text(id)])
+                // 手动编辑为纯文本后清除原富文本格式，避免粘贴时格式与正文不一致
+                try exec("UPDATE items SET kind = ?1, text = ?2, content_hash = ?3, rich_data = NULL, rich_type = '' WHERE id = ?4",
+                         [.int(Int64(newKind.rawValue)), .text(crypto.encryptString(newText)), .text(hash), .text(id)])
             } catch {
-                if try fetchByHash(hash) != nil { throw StoreError.execFailed("已有相同内容") }
+                if sqlite3_errcode(db) == SQLITE_CONSTRAINT { throw StoreError.duplicate }
                 throw error
             }
         }
     }
 
     func setOCR(id: String, text: String) throws {
-        try update("UPDATE items SET ocr_text = ?1 WHERE id = ?2", [.text(text), .text(id)])
+        try update("UPDATE items SET ocr_text = ?1 WHERE id = ?2", [.text(crypto.encryptString(text)), .text(id)])
     }
 
     func setPinned(id: String, pinned: Bool) throws {
         try update("UPDATE items SET pinned = ?1 WHERE id = ?2", [.int(pinned ? 1 : 0), .text(id)])
+    }
+
+    func setBoard(id: String, board: String) throws {
+        try update("UPDATE items SET board = ?1 WHERE id = ?2", [.text(crypto.encryptString(board)), .text(id)])
+    }
+
+    func setThumbnail(id: String, data: Data?) throws {
+        try update("UPDATE items SET thumb_data = ?1 WHERE id = ?2", [.blob(crypto.encryptData(data)), .text(id)])
+    }
+
+    func setRichData(id: String, data: Data, type: String) throws {
+        try update("UPDATE items SET rich_data = ?1, rich_type = ?2 WHERE id = ?3",
+                   [.blob(crypto.encryptData(data)), .text(crypto.encryptString(type)), .text(id)])
     }
 
     // MARK: - 删除 / 清理
@@ -284,38 +422,45 @@ final class Store {
     func clearAll() throws {
         try queue.sync {
             try exec("DELETE FROM items")
-            try exec("DELETE FROM items_fts")   // 幂等：DELETE 触发器也会清，双保险
             try exec("VACUUM")
         }
     }
 
-    // MARK: - 统计
+    // MARK: - 统计（内存聚合，兼容加密字段）
 
     func stats() throws -> StoreStats {
         try queue.sync {
             var s = StoreStats()
-            if let row = try queryRows("""
-                SELECT COUNT(*), COALESCE(SUM(kind=0),0), COALESCE(SUM(kind=1),0),
-                       COALESCE(SUM(kind=2),0), COALESCE(SUM(pinned),0) FROM items
-                """, [], row: { (r: OpaquePointer) -> [Int64] in
-                    (0..<5).map { sqlite3_column_int64(r, Int32($0)) }
-                }).first {
-                s.total = Int(row[0]); s.texts = Int(row[1]); s.links = Int(row[2])
-                s.images = Int(row[3]); s.pinnedCount = Int(row[4])
+            // 只查询统计所需字段，不加载加密图片/富文本大字段，避免大库打开统计时内存峰值与卡顿
+            let rows = try queryRows("SELECT kind, source_app, created_at, pinned FROM items", [], row: { r -> (ItemKind, String, Double, Bool) in
+                (ItemKind(rawValue: Int(sqlite3_column_int64(r, 0))) ?? .text,
+                 self.crypto.decryptString(self.sqliteText(r, 1)),
+                 sqlite3_column_double(r, 2),
+                 sqlite3_column_int64(r, 3) != 0)
+            })
+            s.total = rows.count
+            var sourceCounts: [String: Int] = [:]
+            var dayCounts: [String: Int] = [:]
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            for (kind, sourceApp, createdAt, pinned) in rows {
+                switch kind {
+                case .text: s.texts += 1
+                case .link: s.links += 1
+                case .image: s.images += 1
+                case .file: s.files += 1
+                }
+                if pinned { s.pinnedCount += 1 }
+                if !sourceApp.isEmpty { sourceCounts[sourceApp, default: 0] += 1 }
+                let day = formatter.string(from: Date(timeIntervalSince1970: createdAt))
+                dayCounts[day, default: 0] += 1
             }
-            s.topSources = try queryRows("""
-                SELECT source_app, COUNT(*) FROM items WHERE source_app != ''
-                GROUP BY source_app ORDER BY COUNT(*) DESC, source_app LIMIT 10
-                """, [], row: { (r: OpaquePointer) -> (String, Int) in
-                    (sqliteText(r, 0), Int(sqlite3_column_int64(r, 1)))
-                })
-            s.last7Days = try queryRows("""
-                SELECT date(created_at, 'unixepoch', 'localtime'), COUNT(*) FROM items
-                GROUP BY date(created_at, 'unixepoch', 'localtime')
-                ORDER BY date(created_at, 'unixepoch', 'localtime') DESC LIMIT 7
-                """, [], row: { (r: OpaquePointer) -> (String, Int) in
-                    (sqliteText(r, 0), Int(sqlite3_column_int64(r, 1)))
-                }).reversed()
+            s.topSources = sourceCounts.map { (name: $0.key, count: $0.value) }
+                .sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
+                .prefix(10).map { $0 }
+            let recentDays = dayCounts.keys.sorted(by: >).prefix(7)
+            s.last7Days = recentDays.reversed().map { (day: $0, count: dayCounts[$0] ?? 0) }
             return s
         }
     }
@@ -359,7 +504,7 @@ final class Store {
         defer { sqlite3_finalize(s) }
         bind(s, values)
         var rc = sqlite3_step(s)
-        while rc == SQLITE_ROW { rc = sqlite3_step(s) }  // PRAGMA 等会返回行
+        while rc == SQLITE_ROW { rc = sqlite3_step(s) }
         if rc != SQLITE_DONE {
             throw StoreError.execFailed("\(sql) | step: " + String(cString: sqlite3_errmsg(db)))
         }
@@ -389,44 +534,38 @@ final class Store {
     }
 
     private func itemFromRow(_ r: OpaquePointer) -> ClipboardItem {
-        let data: Data?
-        if let ptr = sqlite3_column_blob(r, 5) {
-            let n = Int(sqlite3_column_bytes(r, 5))
-            data = Data(bytes: ptr, count: n)
-        } else {
-            data = nil
-        }
+        let columnCount = Int(sqlite3_column_count(r))
+        let imageData = columnCount > 5 ? blobColumn(r, 5).flatMap { crypto.decryptData($0) } : nil
+        let richData = columnCount > 14 ? blobColumn(r, 14).flatMap { crypto.decryptData($0) } : nil
+        let thumbData = columnCount > 16 ? blobColumn(r, 16).flatMap { crypto.decryptData($0) } : nil
         return ClipboardItem(
             id: sqliteText(r, 0),
             kind: ItemKind(rawValue: Int(sqlite3_column_int64(r, 1))) ?? .text,
-            text: sqliteText(r, 3),
-            ocrText: sqliteText(r, 4),
-            imageData: data,
+            text: crypto.decryptString(sqliteText(r, 3)),
+            ocrText: crypto.decryptString(sqliteText(r, 4)),
+            imageData: imageData,
             imageWidth: Int(sqlite3_column_int64(r, 6)),
             imageHeight: Int(sqlite3_column_int64(r, 7)),
-            name: sqliteText(r, 8),
-            sourceApp: sqliteText(r, 9),
-            sourceBundle: sqliteText(r, 10),
+            name: crypto.decryptString(sqliteText(r, 8)),
+            sourceApp: crypto.decryptString(sqliteText(r, 9)),
+            sourceBundle: crypto.decryptString(sqliteText(r, 10)),
             createdAt: sqlite3_column_double(r, 11),
-            pinned: sqlite3_column_int64(r, 12) != 0
+            pinned: sqlite3_column_int64(r, 12) != 0,
+            board: columnCount > 13 ? crypto.decryptString(sqliteText(r, 13)) : "",
+            richData: richData,
+            richType: columnCount > 15 ? crypto.decryptString(sqliteText(r, 15)) : "",
+            thumbnailData: thumbData
         )
+    }
+
+    private func blobColumn(_ r: OpaquePointer, _ index: Int32) -> Data? {
+        guard let ptr = sqlite3_column_blob(r, index) else { return nil }
+        let n = Int(sqlite3_column_bytes(r, index))
+        return Data(bytes: ptr, count: n)
     }
 
     private func sqliteText(_ r: OpaquePointer, _ i: Int32) -> String {
         guard let c = sqlite3_column_text(r, i) else { return "" }
         return String(cString: c)
-    }
-
-    /// LIKE 模式转义（! 为转义符，避免 % _ 被当作通配符）
-    private func escapeLike(_ s: String) -> String {
-        s.replacingOccurrences(of: "!", with: "!!")
-         .replacingOccurrences(of: "%", with: "!%")
-         .replacingOccurrences(of: "_", with: "!_")
-    }
-
-    /// FTS5 MATCH 查询串转义：双引号包裹为一个字符串字面量，内部双引号双写；
-    /// trigram tokenizer 对查询做连续 3 字符子串匹配（大小写不敏感，由建表参数决定）
-    private static func escapeFtsQuery(_ s: String) -> String {
-        "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

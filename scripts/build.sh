@@ -1,13 +1,19 @@
 #!/bin/bash
-# 构建 ClipboardRecorder.app（无需 Xcode，直接 swiftc）
+# 构建 剪贴簿.app（无需 Xcode，直接 swiftc）
 # 用法：./scripts/build.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-APP="$ROOT/build/ClipboardRecorder.app"
+APP_NAME="剪贴簿"
+APP="$ROOT/build/$APP_NAME.app"
 BIN="$APP/Contents/MacOS/ClipboardRecorder"
 MC="$ROOT/build/module-cache"
+# 版本号由仓库根部 VERSION / BUILD_NUMBER 驱动（发布脚本自动递增）
+APP_VERSION="${APP_VERSION:-$(tr -d '[:space:]' < "$ROOT/VERSION" 2>/dev/null || echo 1.0.2)}"
+APP_BUILD="${APP_BUILD:-$(tr -d '[:space:]' < "$ROOT/BUILD_NUMBER" 2>/dev/null || echo 1)}"
+# 清理旧名称应用包，避免 Finder 中出现多个应用
+rm -rf "$ROOT/build/ClipboardRecorder.app" "$ROOT/build/剪贴板记录器.app"
 mkdir -p "$(dirname "$BIN")" "$APP/Contents/Resources" "$MC"
 
 echo "== 编译（swiftc + macOS SDK） =="
@@ -17,36 +23,40 @@ while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$ROOT/Sources" -name '*
 swiftc -module-cache-path "$MC" -target arm64-apple-macos13.0 "${SOURCES[@]}" -o "$BIN"
 
 echo "== 写 Info.plist =="
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>ClipboardRecorder</string>
-    <key>CFBundleDisplayName</key><string>剪贴板记录器</string>
+    <key>CFBundleName</key><string>剪贴簿</string>
+    <key>CFBundleDisplayName</key><string>剪贴簿</string>
     <key>CFBundleIdentifier</key><string>com.clipboardrecorder.app</string>
     <key>CFBundleExecutable</key><string>ClipboardRecorder</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0.2</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
+    <key>CFBundleVersion</key><string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>NSHumanReadableCopyright</key><string>剪贴板记录器</string>
+    <key>NSHumanReadableCopyright</key><string>剪贴簿</string>
 </dict>
 </plist>
 PLIST
 
 echo "== 应用图标 =="
-mkdir -p "$ROOT/build/AppIcon.iconset" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/Resources"
+# 图标 iconset 固化在 Resources/AppIcon.iconset（不依赖 /tmp 临时素材，任何机器都能复现构建）
+ICONSET="$ROOT/Resources/AppIcon.iconset"
+if [ ! -d "$ICONSET" ]; then
+    echo "缺少图标资源：$ICONSET"
+    exit 1
+fi
 # 清理历史图标（时间戳命名会累积，避免撑大发布包；glob 不可放在引号内）
 rm -f "$APP"/Contents/Resources/AppIcon_*.icns
-swiftc -module-cache-path "$MC" -o "$ROOT/build/make-icon" "$ROOT/scripts/make-icon.swift"
-"$ROOT/build/make-icon" "$ROOT/build/AppIcon.iconset"
 # 每次构建用不同的文件名（突破 macOS 缓存）
 ICON_NAME="AppIcon_$(date +%s)"
-iconutil -c icns "$ROOT/build/AppIcon.iconset" -o "$APP/Contents/Resources/$ICON_NAME.icns"
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/$ICON_NAME.icns"
 # 更新 Info.plist 引用新图标
 plutil -replace CFBundleIconFile -string "$ICON_NAME" "$APP/Contents/Info.plist"
 

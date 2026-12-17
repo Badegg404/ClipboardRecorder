@@ -5,13 +5,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-if [ ! -d "$ROOT/build/ClipboardRecorder.app" ]; then
+if [ ! -d "$ROOT/build/剪贴簿.app" ]; then
   echo "请先运行 ./scripts/build.sh"; exit 1
 fi
-VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$ROOT/build/ClipboardRecorder.app/Contents/Info.plist")
+VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$ROOT/build/剪贴簿.app/Contents/Info.plist")
 ZIP="$ROOT/build/ClipboardRecorder-${VERSION}.zip"
 rm -f "$ZIP"
-(cd "$ROOT/build" && zip -qry "$ZIP" ClipboardRecorder.app)
+(cd "$ROOT/build" && zip -qry "$ZIP" "剪贴簿.app")
 SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
 echo "✅ 发布包：$ZIP"
 echo "   sha256：$SHA"

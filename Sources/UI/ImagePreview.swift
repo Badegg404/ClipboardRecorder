@@ -15,10 +15,10 @@ final class ImagePreviewModel: ObservableObject {
 
     /// 来源条目（全屏查看器提供 OCR 上下文：识别/复制）
     var item: ClipboardItem?
-    /// 异步提词请求：completion 在主线程回传文本（nil = 无文字）
-    var onOCRRequest: ((ClipboardItem, @escaping (String?) -> Void) -> Void)?
-    /// 复制提取文字
-    var onCopyOCR: ((ClipboardItem) -> Void)?
+    /// 异步提词请求：参数为（条目，是否强制重新识别）；completion 在主线程回传文本（nil = 无文字）
+    var onOCRRequest: ((ClipboardItem, Bool, @escaping (String?) -> Void) -> Void)?
+    /// 复制提取文字（直接回传当前展示的识别结果，避免依赖旧的 item 缓存）
+    var onCopyOCR: ((String) -> Void)?
 
     enum OCRPreviewState: Equatable {
         case idle, working, done(String)
@@ -46,16 +46,19 @@ final class ImagePreviewModel: ObservableObject {
         self.onClose = onClose
     }
 
-    func startOCR() {
+    /// 开始 OCR；force=true 时忽略缓存强制重新识别（查看器「重新识别」按钮）
+    func startOCR(force: Bool = false) {
         guard let it = item, let onReq = onOCRRequest else { return }
-        if case .done = ocrState { return }                    // 已在识别完成态
-        if !it.ocrText.isEmpty {                               // 已提过词：直接展示
-            ocrState = .done(it.ocrText)
-            return
+        if !force {
+            if !it.ocrText.isEmpty {                           // 已提过词：直接展示缓存
+                ocrState = .done(it.ocrText)
+                return
+            }
+            if case .done = ocrState { return }                // 已在识别完成态
         }
-        guard case .idle = ocrState else { return }
+        if case .working = ocrState { return }                 // 识别中不重复发起
         ocrState = .working
-        onReq(it) { [weak self] text in
+        onReq(it, force) { [weak self] text in
             guard let self = self else { return }
             if let t = text, !t.isEmpty { self.ocrState = .done(t) }
             else { self.ocrState = .idle }
@@ -63,8 +66,8 @@ final class ImagePreviewModel: ObservableObject {
     }
 
     func copyOCR() {
-        guard case .done(let t) = ocrState, !t.isEmpty, let it = item else { return }
-        onCopyOCR?(it)
+        guard case .done(let t) = ocrState, !t.isEmpty else { return }
+        onCopyOCR?(t)
     }
 
     static func clampScale(_ s: CGFloat) -> CGFloat { min(max(s, 0.15), 8.0) }
@@ -162,10 +165,9 @@ struct ImagePreviewView: View {
                     .animation(.easeOut(duration: 0.18), value: model.dismissing)
                     .animation(.easeOut(duration: 0.22), value: appeared)
                     .contentShape(Rectangle())
-                    .gesture(dragGesture(in: geo.size))
-                    .gesture(magnifyGesture(in: geo.size))
-                    .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.18)) { model.toggleZoom(in: geo.size) } }
-                    .onTapGesture(count: 1) { model.onClose() }
+                    .gesture(tapGesture(in: geo.size))
+                    .simultaneousGesture(dragGesture(in: geo.size))
+                    .simultaneousGesture(magnifyGesture(in: geo.size))
 
                 // OCR 工具条：识别文字 / 复制文字（微信式查看场景下的提词入口）
                 if model.item != nil {
@@ -181,8 +183,7 @@ struct ImagePreviewView: View {
                             HStack(spacing: 8) {
                                 PreviewToolButton(icon: "doc.on.clipboard", title: "复制文字") { model.copyOCR() }
                                 PreviewToolButton(icon: "arrow.clockwise", title: "重新识别") {
-                                    model.ocrState = .idle
-                                    model.startOCR()
+                                    model.startOCR(force: true)
                                 }
                             }
                         } else {
@@ -213,6 +214,13 @@ struct ImagePreviewView: View {
             }
             .onExitCommand { model.onClose() }
         }
+    }
+
+    /// 单击关闭 / 双击缩放：用互斥手势保证双击不会先触发单击关闭
+    private func tapGesture(in size: CGSize) -> some Gesture {
+        TapGesture(count: 2)
+            .onEnded { withAnimation(.easeOut(duration: 0.18)) { model.toggleZoom(in: size) } }
+            .exclusively(before: TapGesture(count: 1).onEnded { model.onClose() })
     }
 
     private func dragGesture(in size: CGSize) -> some Gesture {

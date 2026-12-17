@@ -10,7 +10,7 @@ NOTARY_PROFILE="CR-notary"                            # TODO: xcrun notarytool s
 
 echo "== 构建 =="
 ./scripts/build.sh > /dev/null
-APP="$ROOT/build/ClipboardRecorder.app"
+APP="$ROOT/build/剪贴簿.app"
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
 
 echo "== 签名（hardened runtime） =="
@@ -19,13 +19,13 @@ codesign --force --options runtime --deep --sign "$CERT" "$APP"
 echo "== 公证 =="
 ZIP="$ROOT/build/ClipboardRecorder-$VERSION.zip"
 rm -f "$ZIP"
-(cd "$ROOT/build" && zip -qry "$ZIP" ClipboardRecorder.app)
+(cd "$ROOT/build" && zip -qry "$ZIP" "剪贴簿.app")
 xcrun notarytool submit --wait --keychain-profile "$NOTARY_PROFILE" "$ZIP"
 xcrun stapler staple "$APP"
 
 echo "== 重新打包签名产物 + sha256 =="
 rm -f "$ZIP"
-(cd "$ROOT/build" && zip -qry "$ZIP" ClipboardRecorder.app)
+(cd "$ROOT/build" && zip -qry "$ZIP" "剪贴簿.app")
 SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
 
 echo "== 生成 appcast.json =="

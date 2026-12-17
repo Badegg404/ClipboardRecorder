@@ -102,6 +102,46 @@ func suiteEmptyPasteboardSmoke() throws {
     try assertEqual(try store.count(), 0, "空剪贴板不记录")
 }
 
+/// 冒烟：Finder 文件复制（多文件）与富文本格式端到端捕获
+func suiteFilesAndRichTextSmoke() throws {
+    let pb = NSPasteboard(name: NSPasteboard.Name("clipboard.recorder.files.\(UUID().uuidString)"))
+    let provider = SystemPasteboard(pasteboard: pb)
+    let settings = Settings(defaults: freshDefaults())
+    let (store, path) = try makeStore()
+    defer { cleanupTemp(path) }
+    let history = HistoryManager(store: store, settings: settings)
+    let monitor = ClipboardMonitor(pasteboard: provider, history: history) { _ in }
+
+    // 1. 文件 URL 写入 → 捕获为 file 条目并保留多路径
+    let tmpDir = NSTemporaryDirectory() + "clip-files-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
+    let f1 = tmpDir + "/一.txt", f2 = tmpDir + "/二.txt"
+    FileManager.default.createFile(atPath: f1, contents: Data("a".utf8))
+    FileManager.default.createFile(atPath: f2, contents: Data("b".utf8))
+    defer { try? FileManager.default.removeItem(atPath: tmpDir) }
+    pb.clearContents()
+    pb.writeObjects([URL(fileURLWithPath: f1) as NSURL, URL(fileURLWithPath: f2) as NSURL])
+    monitor.poll()
+    let files = try store.search(query: "", filter: .file, limit: 10)
+    try assertEqual(files.count, 1, "多文件复制应入库一条文件记录")
+    try assertEqual(files.first?.filePaths, [f1, f2], "应保留全部文件路径")
+
+    // 2. 富文本（RTF + 纯文本）→ 捕获为文本条目并保留富文本数据
+    let attr = NSAttributedString(string: "富文本冒烟", attributes: [
+        .font: NSFont.systemFont(ofSize: 15),
+    ])
+    let rtf = try attr.data(from: NSRange(location: 0, length: attr.length),
+                           documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+    pb.clearContents()
+    pb.setData(rtf, forType: .rtf)
+    pb.setString("富文本冒烟", forType: .string)
+    monitor.poll()
+    let rich = try store.search(query: "富文本冒烟", filter: .text, limit: 10)
+    try assertEqual(rich.count, 1, "富文本应作为文本条目入库")
+    try assertNotNil(rich.first?.richData, "应保留富文本数据")
+    try assertEqual(rich.first?.richType, "public.rtf", "应记录富文本类型")
+}
+
 /// 冒烟：暂停时监听不记录
 func suitePausedSmoke() throws {
     let pb = NSPasteboard(name: NSPasteboard.Name("clipboard.recorder.pause.\(UUID().uuidString)"))

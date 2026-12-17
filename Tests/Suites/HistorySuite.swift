@@ -93,6 +93,7 @@ func suiteRetentionInConsider() throws {
     defer { cleanupTemp(p2) }
     let settings2 = Settings(defaults: freshDefaults())
     let history2 = HistoryManager(store: store2, settings: settings2)
+    settings2.retentionDays = 0
     settings2.retentionCount = 2
     _ = history2.consider(PasteboardSnapshot(text: "c1", imageData: nil), sourceApp: nil, sourceBundle: nil)
     _ = history2.consider(PasteboardSnapshot(text: "c2", imageData: nil), sourceApp: nil, sourceBundle: nil)

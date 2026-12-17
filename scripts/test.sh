@@ -49,7 +49,7 @@ if "$ROOT/scripts/build.sh" > /dev/null 2>&1; then
   # 先停掉可能已运行的实例（单实例保护），再以 open 方式启动（必须走 launchd，直跑二进制无窗口服务会退出）
   killall ClipboardRecorder 2>/dev/null || true
   sleep 1
-  CLIP_NO_AUTOUPDATE=1 CLIP_SKIP_SINGLE_INSTANCE=1 open "$ROOT/build/ClipboardRecorder.app"
+  CLIP_NO_AUTOUPDATE=1 CLIP_SKIP_SINGLE_INSTANCE=1 open "$ROOT/build/剪贴簿.app"
   sleep 4
   if pgrep -x ClipboardRecorder > /dev/null 2>&1; then
     echo "  ✓ App 正常启动并保持运行（open + pgrep）"

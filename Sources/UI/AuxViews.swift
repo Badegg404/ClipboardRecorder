@@ -1,7 +1,58 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - 快捷键显示与录制
+
+/// 物理键码 → 可读按键名（Mac ANSI 键码并非字母/数字顺序，必须显式映射）
+func keyDisplayName(_ keyCode: UInt) -> String {
+    if let digit = digitForKeyCode(keyCode) { return String(digit) }
+    switch Int(keyCode) {
+    case 0: return "A"
+    case 1: return "S"
+    case 2: return "D"
+    case 3: return "F"
+    case 4: return "H"
+    case 5: return "G"
+    case 6: return "Z"
+    case 7: return "X"
+    case 8: return "C"
+    case 9: return "V"
+    case 11: return "B"
+    case 12: return "Q"
+    case 13: return "W"
+    case 14: return "E"
+    case 15: return "R"
+    case 16: return "Y"
+    case 17: return "T"
+    case 24: return "="
+    case 27: return "-"
+    case 30: return "]"
+    case 31: return "O"
+    case 32: return "U"
+    case 33: return "["
+    case 34: return "I"
+    case 35: return "P"
+    case 37: return "L"
+    case 38: return "J"
+    case 39: return "'"
+    case 40: return "K"
+    case 41: return ";"
+    case 42: return "\\"
+    case 43: return ","
+    case 44: return "/"
+    case 45: return "N"
+    case 46: return "M"
+    case 47: return "."
+    case 49: return "空格"
+    case 50: return "`"
+    case 36, 76: return "回车"
+    case 48: return "Tab"
+    case 51: return "⌫"
+    case 53: return "Esc"
+    default: return "键\(keyCode)"
+    }
+}
 
 /// 把 keyCode + flags 格式化为可读字符串（如 ⇧⌘V）
 func hotkeyDisplayString(keyCode: UInt, flags: UInt) -> String {
@@ -10,16 +61,7 @@ func hotkeyDisplayString(keyCode: UInt, flags: UInt) -> String {
     if flags & NSEventModifierFlagsOption != 0 { s += "⌥" }
     if flags & NSEventModifierFlagsShift != 0 { s += "⇧" }
     if flags & NSEventModifierFlagsCommand != 0 { s += "⌘" }
-    let c = Int(keyCode)
-    if c >= 18 && c <= 27 {
-        s += String(UnicodeScalar(48 + (c - 18)) ?? "?")            // 1-0
-    } else if c >= 0 && c < 26 {
-        s += String(UnicodeScalar(97 + c) ?? "?")                   // a-z
-    } else if c == 49 { s += "空格" }
-    else if c == 53 { s += "Esc" }
-    else if c == 36 || c == 76 { s += "回车" }
-    else if c == 51 { s += "⌫" }
-    else { s += "键\(c)" }
+    s += keyDisplayName(keyCode)
     return s
 }
 
@@ -56,6 +98,8 @@ struct HotkeyRecorder: NSViewRepresentable {
                 }
                 let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
                 guard !mods.isEmpty, e.keyCode != 48 else { return e }  // 需要修饰键；Tab(48) 忽略
+                // 至少包含 ⌘/⌥/⌃ 之一，避免仅 Shift+字母 被注册为全局热键拦截日常输入
+                guard mods.contains(.command) || mods.contains(.option) || mods.contains(.control) else { return e }
                 self.settings.hotkeyKeyCode = UInt(e.keyCode)
                 self.settings.hotkeyFlags = mods.rawValue
                 self.recording = false
@@ -71,7 +115,7 @@ struct HotkeyRecorder: NSViewRepresentable {
     }
 }
 
-// MARK: - 设置视图
+// MARK: - 设置视图（卡片式重设计）
 
 struct SettingsView: View {
     @ObservedObject var settings: Settings
@@ -81,9 +125,16 @@ struct SettingsView: View {
     let onCheckUpdates: () -> Void
     let onClearHistory: () -> Void
     let onRequestAccessibility: () -> Void
-    /// 当前热键是否注册成功（冲突时提示用户换键）
-    let hotkeyOK: Bool
+    let onExportHistory: () -> Void
+    let onImportHistory: () -> Void
     @State private var recordingHotkey = false
+    @State private var addIgnoreText = ""
+    // 自定义天数/条数的输入草稿：清空输入框时不会把设置重置为 0 导致清理方式跳回「不自动清理」
+    @State private var customDaysSelected = false
+    @State private var customDaysDraft = ""
+    @State private var customCountSelected = false
+    @State private var customCountDraft = ""
+    @Environment(\.colorScheme) private var colorScheme
 
     static let dayOptions: [(Int, String)] = [(0, "不限"), (1, "1 天"), (7, "7 天"), (30, "30 天"),
                                               (90, "90 天"), (180, "180 天"), (365, "365 天")]
@@ -91,50 +142,68 @@ struct SettingsView: View {
                                                 (50, "50 次"), (100, "100 次"), (200, "200 次")]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Group {
-                    sectionTitle("自动清理")
-                    cleanupSection
-                    Divider()
-                    sectionTitle("快捷键与粘贴")
-                    hotkeySection
-                    Divider()
-                    sectionTitle("隐私")
-                    privacySection
-                    Divider()
+        ZStack {
+            AppTheme.background(colorScheme).ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(AppTheme.warmGradient)
+                                .frame(width: 34, height: 34)
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("设置").font(.system(size: 18, weight: .bold))
+                            Text("剪贴簿 v\(currentVersion)").font(.system(size: 10.5)).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                    }
+                    card("自动清理", icon: "trash") { cleanupSection }
+                    card("快捷键与粘贴", icon: "keyboard") { hotkeySection }
+                    card("隐私与安全", icon: "lock.shield") { privacySection }
+                    card("外观", icon: "paintbrush") { appearanceSection }
+                    card("记录与启动", icon: "record.circle") { recordingSection }
+                    card("数据与备份", icon: "externaldrive") { dataSection }
+                    card("更新", icon: "arrow.triangle.2.circlepath") { updateSection }
+                    Spacer(minLength: 8)
                 }
-                Group {
-                    sectionTitle("外观")
-                    appearanceSection
-                    Divider()
-                    sectionTitle("记录")
-                    recordingSection
-                    Divider()
-                    sectionTitle("更新")
-                    updateSection
-                    Divider()
-                }
-                Group {
-                    sectionTitle("关于")
-                    aboutSection
-                    Spacer(minLength: 12)
-                }
+                .padding(20)
+                .frame(width: 540, alignment: .leading)
             }
-            .padding(18)
-            .frame(width: 480, alignment: .leading)
+        }
+        // 关闭设置窗口时停止快捷键录制，避免残留的本地键盘监听继续拦截其他窗口输入
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+            recordingHotkey = false
         }
     }
 
-    private func sectionTitle(_ s: String) -> some View {
-        Text(s).font(.headline)
+    private func card<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(AppTheme.accent)
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Spacer()
+            }
+            content()
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AppTheme.card(colorScheme))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AppTheme.cardStroke(colorScheme), lineWidth: 1))
+        )
     }
 
     /// 自动清理：时间与条数二选一（互斥），收藏项永不清理
     private var cleanupSection: some View {
         let mode = cleanupModeValue
         return VStack(alignment: .leading, spacing: 12) {
-            // 当前生效策略（实时联动，改动即时可见）
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11))
@@ -142,7 +211,7 @@ struct SettingsView: View {
                 Text("正在生效：\(cleanupSummary)")
                     .font(.system(size: 11, weight: .medium))
             }
-            Text("设置即时保存，下次复制时自动执行清理；收藏项永不清理。")
+            Text("设置即时保存，下次复制时自动执行清理；收藏项永不清理。自定义数值输入后按回车或点「应用」生效。")
                 .font(.caption).foregroundColor(.secondary)
 
             Picker("清理方式", selection: cleanupModeBinding) {
@@ -152,7 +221,6 @@ struct SettingsView: View {
             }
             .pickerStyle(SegmentedPickerStyle())
 
-            // 时间卡片：仅当选中「按时间」时可编辑，否则置灰
             VStack(alignment: .leading, spacing: 6) {
                 Text("保留最近").font(.system(size: 12, weight: .semibold))
                 HStack {
@@ -161,18 +229,20 @@ struct SettingsView: View {
                         Text("自定义天数…").tag(-1)
                     }
                     .pickerStyle(MenuPickerStyle()).labelsHidden().frame(width: 160)
-                    if dayPickerBinding().wrappedValue == -1 {
-                        TextField("天数", text: customDaysText).frame(width: 90)
+                    if showCustomDays {
+                        TextField("天数", text: $customDaysDraft, onCommit: { applyCustomDays(customDaysDraft) })
+                            .frame(width: 90)
                         Text("天").font(.caption).foregroundColor(.secondary)
+                        Button("应用") { applyCustomDays(customDaysDraft) }
+                            .controlSize(.small)
                     }
                     Spacer()
                 }
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.08)))
             .disabled(mode != 1).opacity(mode == 1 ? 1 : 0.45)
 
-            // 条数卡片：仅当选中「按条数」时可编辑，否则置灰
             VStack(alignment: .leading, spacing: 6) {
                 Text("保留最新").font(.system(size: 12, weight: .semibold))
                 HStack {
@@ -181,25 +251,27 @@ struct SettingsView: View {
                         Text("自定义条数…").tag(-1)
                     }
                     .pickerStyle(MenuPickerStyle()).labelsHidden().frame(width: 160)
-                    if countPickerBinding().wrappedValue == -1 {
-                        TextField("条数", text: customCountText).frame(width: 90)
+                    if showCustomCount {
+                        TextField("条数", text: $customCountDraft, onCommit: { applyCustomCount(customCountDraft) })
+                            .frame(width: 90)
                         Text("条").font(.caption).foregroundColor(.secondary)
+                        Button("应用") { applyCustomCount(customCountDraft) }
+                            .controlSize(.small)
                     }
                     Spacer()
                 }
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.08)))
             .disabled(mode != 2).opacity(mode == 2 ? 1 : 0.45)
         }
+        .onAppear { syncCustomDrafts() }
     }
 
-    /// 当前生效的清理档位：0=不清理，1=按时间，2=按条数（时间优先，互斥由 set 保证）
     private var cleanupModeValue: Int {
         settings.retentionDays > 0 ? 1 : (settings.retentionCount > 0 ? 2 : 0)
     }
 
-    /// 当前生效策略的可读摘要（用户无需猜测设置是否生效）
     private var cleanupSummary: String {
         if settings.retentionDays > 0 {
             return "按时间清理，保留最近 \(settings.retentionDays) 天"
@@ -214,66 +286,143 @@ struct SettingsView: View {
             settings.retentionDays > 0 ? 1 : (settings.retentionCount > 0 ? 2 : 0)
         }, set: { m in
             switch m {
-            case 0: settings.retentionDays = 0; settings.retentionCount = 0
+            case 0:
+                settings.retentionDays = 0
+                settings.retentionCount = 0
+                customDaysSelected = false
+                customCountSelected = false
             case 1:
-                settings.retentionCount = 0   // 与条数互斥
+                settings.retentionCount = 0
+                customCountSelected = false
                 if settings.retentionDays == 0 { settings.retentionDays = 30 }
+                if Self.dayOptions.contains(where: { $0.0 == settings.retentionDays }) {
+                    customDaysSelected = false
+                } else {
+                    customDaysSelected = true
+                    customDaysDraft = String(settings.retentionDays)
+                }
             case 2:
-                settings.retentionDays = 0    // 与时间互斥
+                settings.retentionDays = 0
+                customDaysSelected = false
                 if settings.retentionCount == 0 { settings.retentionCount = 50 }
+                if Self.countOptions.contains(where: { $0.0 == settings.retentionCount }) {
+                    customCountSelected = false
+                } else {
+                    customCountSelected = true
+                    customCountDraft = String(settings.retentionCount)
+                }
             default: break
             }
         })
     }
 
-    private var customDaysText: Binding<String> {
-        Binding(get: {
-            settings.retentionDays > 0 ? String(settings.retentionDays) : ""
-        }, set: { v in
-            let trimmed = v.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { settings.retentionDays = 0 }
-            else if let n = Int(trimmed), n >= 0, n <= 36500 { settings.retentionDays = n }
-        })
+    /// 是否显示自定义天数输入框（手动选择自定义，或当前值不在预设列表中）
+    private var showCustomDays: Bool {
+        if customDaysSelected { return true }
+        let v = settings.retentionDays
+        return v > 0 && !Self.dayOptions.contains(where: { $0.0 == v })
     }
 
-    private var customCountText: Binding<String> {
-        Binding(get: {
-            settings.retentionCount > 0 ? String(settings.retentionCount) : ""
-        }, set: { v in
-            let trimmed = v.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { settings.retentionCount = 0 }
-            else if let n = Int(trimmed), n >= 0, n <= 100000 { settings.retentionCount = n }
-        })
+    /// 是否显示自定义条数输入框（手动选择自定义，或当前值不在预设列表中）
+    private var showCustomCount: Bool {
+        if customCountSelected { return true }
+        let v = settings.retentionCount
+        return v > 0 && !Self.countOptions.contains(where: { $0.0 == v })
+    }
+
+    /// 初始化自定义输入草稿（处理旧设置里已是自定义值的情况）
+    private func syncCustomDrafts() {
+        if settings.retentionDays > 0 && !Self.dayOptions.contains(where: { $0.0 == settings.retentionDays }) {
+            customDaysSelected = true
+        }
+        if showCustomDays && customDaysDraft.isEmpty {
+            customDaysDraft = settings.retentionDays > 0 ? String(settings.retentionDays) : ""
+        }
+        if settings.retentionCount > 0 && !Self.countOptions.contains(where: { $0.0 == settings.retentionCount }) {
+            customCountSelected = true
+        }
+        if showCustomCount && customCountDraft.isEmpty {
+            customCountDraft = settings.retentionCount > 0 ? String(settings.retentionCount) : ""
+        }
+    }
+
+    /// 输入合法正整数后（回车或点应用）写入设置；非法/清空时恢复显示当前生效值，避免清理方式被重置
+    private func applyCustomDays(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let n = Int(trimmed), n >= 1, n <= 36500 else {
+            customDaysDraft = settings.retentionDays > 0 ? String(settings.retentionDays) : ""
+            return
+        }
+        settings.retentionDays = n
+        settings.retentionCount = 0
+        customDaysDraft = String(n)
+    }
+
+    private func applyCustomCount(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let n = Int(trimmed), n >= 1, n <= 100000 else {
+            customCountDraft = settings.retentionCount > 0 ? String(settings.retentionCount) : ""
+            return
+        }
+        settings.retentionCount = n
+        settings.retentionDays = 0
+        customCountDraft = String(n)
     }
 
     private func dayPickerBinding() -> Binding<Int> {
         Binding(get: {
+            if customDaysSelected { return -1 }
             let v = settings.retentionDays
             return Self.dayOptions.contains(where: { $0.0 == v }) ? v : -1
-        }, set: { newV in if newV != -1 { settings.retentionDays = newV } })
+        }, set: { newV in
+            if newV == -1 {
+                customDaysSelected = true
+                if settings.retentionDays == 0 { settings.retentionDays = 30 }
+                customDaysDraft = String(settings.retentionDays)
+            } else {
+                customDaysSelected = false
+                settings.retentionDays = newV
+                if newV > 0 { settings.retentionCount = 0 }
+                customDaysDraft = newV > 0 ? String(newV) : ""
+            }
+        })
     }
 
     private func countPickerBinding() -> Binding<Int> {
         Binding(get: {
+            if customCountSelected { return -1 }
             let v = settings.retentionCount
             return Self.countOptions.contains(where: { $0.0 == v }) ? v : -1
-        }, set: { newV in if newV != -1 { settings.retentionCount = newV } })
+        }, set: { newV in
+            if newV == -1 {
+                customCountSelected = true
+                if settings.retentionCount == 0 { settings.retentionCount = 50 }
+                settings.retentionDays = 0
+                customCountDraft = String(settings.retentionCount)
+            } else {
+                customCountSelected = false
+                settings.retentionCount = newV
+                if newV > 0 { settings.retentionDays = 0 }
+                customCountDraft = newV > 0 ? String(newV) : ""
+            }
+        })
     }
 
     private var hotkeySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("打开面板快捷键")
+                Text("打开面板快捷键").font(.system(size: 12.5))
                 Text(hotkeyDisplayString(keyCode: settings.hotkeyKeyCode, flags: settings.hotkeyFlags))
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.15)).cornerRadius(5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(AppTheme.accent.opacity(0.16)))
+                    .foregroundColor(AppTheme.accent)
                 Button(recordingHotkey ? "按快捷键…（Esc 取消）" : "录制") {
                     recordingHotkey.toggle()
                 }
                 .controlSize(.small)
             }
-            if !hotkeyOK {
+            if !settings.hotkeyAvailable {
                 Text("⚠️ 热键当前无法注册（可能被其他应用占用），录制新组合后自动重试。")
                     .font(.caption).foregroundColor(.red)
             }
@@ -281,9 +430,14 @@ struct SettingsView: View {
                 .frame(width: 0, height: 0)
             Toggle("有辅助功能权限时自动粘贴（模拟 ⌘V）", isOn: $settings.pasteSimulate)
                 .toggleStyle(CheckboxToggleStyle())
+            Toggle("粘贴后恢复原剪贴板", isOn: $settings.restoreClipboard)
+                .toggleStyle(CheckboxToggleStyle())
+            Text("开启后，从历史粘贴旧内容不会覆盖你当前刚复制的剪贴板内容。")
+                .font(.caption).foregroundColor(.secondary)
             HStack {
-                Text("辅助功能权限：")
+                Text("辅助功能权限：").font(.system(size: 12))
                 Text(PasteHelper.accessibilityGranted ? "已授权 ✓" : "未授权，粘贴将退化为仅复制")
+                    .font(.system(size: 12))
                     .foregroundColor(PasteHelper.accessibilityGranted ? .green : .orange)
                 Button("去授权…") { onRequestAccessibility() }
                     .controlSize(.small)
@@ -292,15 +446,23 @@ struct SettingsView: View {
     }
 
     private var privacySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("打开面板时验证身份（Touch ID / 登录密码）", isOn: $settings.lockOnOpen)
+                .toggleStyle(CheckboxToggleStyle())
+            Toggle("退出应用时清空全部历史", isOn: $settings.clearOnQuit)
+                .toggleStyle(CheckboxToggleStyle())
+            Toggle("跳过常见敏感内容（私钥 / 云密钥 / 银行卡号 / 令牌）", isOn: $settings.sensitiveSkip)
+                .toggleStyle(CheckboxToggleStyle())
+            Text("命中敏感模式的内容将不被记录；历史文本与图片均经 AES-GCM 加密后写入数据库。")
+                .font(.caption).foregroundColor(.secondary)
+            Divider()
             Text("以下来源 App 复制的内容将不被记录：").font(.caption).foregroundColor(.secondary)
             ForEach(settings.ignoreApps, id: \.self) { app in
                 HStack {
                     Text(app).font(.caption)
                     Spacer()
-                    Button("移除") {
-                        settings.ignoreApps.removeAll { $0 == app }
-                    }.controlSize(.small)
+                    Button("移除") { settings.ignoreApps.removeAll { $0 == app } }
+                        .controlSize(.small)
                 }
             }
             HStack {
@@ -315,29 +477,18 @@ struct SettingsView: View {
                 Button("Proton Pass（me.proton.pass）") { addIgnore("me.proton.pass") }
                 Button("KeepassXC（org.keepassxc.keepassxc）") { addIgnore("org.keepassxc.keepassxc") }
             }
-            Divider()
-            Toggle("跳过常见敏感内容（私钥 / AWS 密钥 / 银行卡号 / 身份证号）", isOn: $settings.sensitiveSkip)
-                .toggleStyle(CheckboxToggleStyle())
-            if settings.sensitiveSkip {
-                Text("命中敏感模式的内容将不被记录。此开关仅影响之后复制的内容。")
-                    .font(.caption).foregroundColor(.secondary)
-            }
         }
     }
 
-    @State private var addIgnoreText = ""
     private func addIgnore() {
         let t = addIgnoreText.trimmingCharacters(in: .whitespaces)
-        if !t.isEmpty && !settings.ignoreApps.contains(t) {
-            settings.ignoreApps.append(t)
-        }
+        if !t.isEmpty && !settings.ignoreApps.contains(t) { settings.ignoreApps.append(t) }
         addIgnoreText = ""
     }
     private func addIgnore(_ b: String) {
         if !settings.ignoreApps.contains(b) { settings.ignoreApps.append(b) }
     }
 
-    /// 面板外观：深色固定（悬浮窗观感）或跟随系统深浅色
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("面板外观", selection: $settings.panelAppearance) {
@@ -354,17 +505,12 @@ struct SettingsView: View {
 
     private var recordingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("登录时自动启动", isOn: Binding(
-                get: { LoginItem.isEnabled },
-                set: { enabled in
-                    if enabled { LoginItem.enable() }
-                    else { LoginItem.disable() }
-                }
-            )).toggleStyle(CheckboxToggleStyle())
+            Toggle("登录时自动启动", isOn: $settings.launchAtLogin)
+                .toggleStyle(CheckboxToggleStyle())
             Toggle("图片自动 OCR（提取文字作为标题并可搜索）", isOn: $settings.autoOCR)
                 .toggleStyle(CheckboxToggleStyle())
             if settings.autoOCR {
-                Text("开启后新捕获的图片会自动识别文字；大图识别较耗时，也可在图右键或全屏查看器中手动识别。")
+                Text("开启后新捕获的图片会自动识别；历史中未识别的图片也会补跑识别。")
                     .font(.caption).foregroundColor(.secondary)
             }
             Toggle("启动时自动检查更新", isOn: $settings.autoCheckUpdates)
@@ -380,19 +526,33 @@ struct SettingsView: View {
         }
     }
 
+    private var dataSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button("导出历史…") { onExportHistory() }
+                Button("导入历史…") { onImportHistory() }
+            }
+            Text("导出为 JSON 明文备份（含文本、图片与分组），导入时自动合并重复内容。")
+                .font(.caption).foregroundColor(.secondary)
+            Text(dataPath)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.secondary)
+                .textSelectionIfAvailable()
+        }
+    }
+
     private var updateSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("更新清单地址（appcast.json）", text: $settings.updateURL)
             Button("检查更新…") { onCheckUpdates() }
+                .controlSize(.small)
         }
     }
+}
 
-    private var aboutSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("剪贴板记录器 v\(currentVersion)").font(.caption)
-            Text("数据目录：\(dataPath)").font(.caption).foregroundColor(.secondary)
-        }
-    }
+// 兼容旧版 SwiftUI：无 textSelection 修饰符时提供空实现
+private extension View {
+    func textSelectionIfAvailable() -> some View { self }
 }
 
 // MARK: - 首次启动欢迎视图
@@ -402,109 +562,154 @@ struct WelcomeView: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "doc.on.clipboard")
-                .font(.system(size: 40))
-                .foregroundColor(.accentColor)
-            Text("欢迎使用剪贴板记录器")
-                .font(.title2).bold()
-            Text("你的剪贴板历史，随时可查。以下是基本操作：")
-                .font(.caption).foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-
-            VStack(alignment: .leading, spacing: 10) {
-                tipRow("⇧⌘V", "打开/关闭历史面板")
-                tipRow("↑↓", "在条目间导航")
-                tipRow("回车", "粘贴选中条目")
-                tipRow("⌘F", "搜索历史内容")
-                tipRow("⌘P", "收藏/取消收藏")
-                tipRow("⌘O", "图片 OCR 提取文字")
-                tipRow("⌘⌫", "删除条目")
-            }
-            .padding(.vertical, 8)
-
-            Text("如果需要自动粘贴（模拟 ⌘V），请授予辅助功能权限。")
-                .font(.caption).foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-
-            HStack(spacing: 12) {
-                Button("去授权…") {
-                    PasteHelper.requestAccessibility()
+        ZStack {
+            AppTheme.background(.dark).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: AppTheme.accent.opacity(0.35), radius: 16, y: 6)
+                VStack(spacing: 4) {
+                    Text("欢迎使用剪贴簿")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("复制过的内容，随时找回，一键粘贴")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.55))
                 }
-                .controlSize(.small)
-                Button("我知道了") {
-                    onDismiss()
+
+                VStack(alignment: .leading, spacing: 9) {
+                    tipRow("⇧⌘V", "打开 / 关闭历史面板")
+                    tipRow("↑ ↓", "在条目间导航，回车粘贴")
+                    tipRow("⌘F", "实时搜索内容、来源与分组")
+                    tipRow("⌘P", "收藏重要条目，永不被清理")
+                    tipRow("⌘1-9", "快捷粘贴第 N 条")
+                    tipRow("⌘Z", "撤销最近一次删除")
                 }
-                .controlSize(.small)
-                .keyboardShortcut(.defaultAction)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+                Text("自动粘贴需要授予辅助功能权限；不授权也可以仅复制后手动 ⌘V。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.white.opacity(0.45))
+                    .multilineTextAlignment(.center)
+
+                HStack(spacing: 12) {
+                    Button("去授权…") { PasteHelper.requestAccessibility() }
+                        .controlSize(.small)
+                    Button("开始使用") { onDismiss() }
+                        .controlSize(.small)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
+            .padding(24)
         }
-        .padding(24)
-        .frame(width: 380)
+        .frame(width: 400, height: 480)
     }
 
     private func tipRow(_ key: String, _ desc: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             Text(key)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.15)).cornerRadius(4)
-            Text(desc).font(.caption)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(AppTheme.accent)
+                .frame(width: 58, alignment: .leading)
+            Text(desc).font(.system(size: 11.5)).foregroundColor(.white.opacity(0.78))
+            Spacer()
         }
     }
 }
 
-// MARK: - 统计视图
+// MARK: - 统计视图（新版）
 
 struct StatisticsView: View {
     let store: Store
     @State private var stats = StoreStats()
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("剪贴板统计").font(.title3).bold()
-                HStack(spacing: 10) {
-                    card("总数", String(stats.total))
-                    card("文本", String(stats.texts))
-                    card("链接", String(stats.links))
-                    card("图片", String(stats.images))
-                    card("收藏", String(stats.pinnedCount))
-                }
-                Divider()
-                Text("最近 7 天").font(.headline)
-                let maxDay = max(stats.last7Days.map { $0.count }.max() ?? 1, 1)
-                ForEach(stats.last7Days, id: \.day) { entry in
-                    HStack {
-                        Text(entry.day).font(.caption).frame(width: 70, alignment: .leading)
-                        ProgressView(value: Double(entry.count), total: Double(maxDay))
-                            .frame(width: 170)
-                        Text("\(entry.count)").font(.caption).foregroundColor(.secondary)
-                    }
-                }
-                Divider()
-                Text("来源 Top10").font(.headline)
-                ForEach(stats.topSources, id: \.name) { entry in
-                    HStack {
-                        Text(entry.name).font(.caption).lineLimit(1)
+        ZStack {
+            AppTheme.background(colorScheme).ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chart.bar.xaxis")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(AppTheme.accent)
+                        Text("剪贴簿统计").font(.system(size: 17, weight: .bold))
                         Spacer()
-                        Text("\(entry.count)").font(.caption).foregroundColor(.secondary)
+                        Text("共 \(stats.total) 条").font(.system(size: 11)).foregroundColor(.secondary)
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                        statCard("总数", String(stats.total), color: AppTheme.accent)
+                        statCard("文本", String(stats.texts), color: AppTheme.blue)
+                        statCard("链接", String(stats.links), color: AppTheme.teal)
+                        statCard("图片", String(stats.images), color: AppTheme.violet)
+                        statCard("文件", String(stats.files), color: AppTheme.accent)
+                        statCard("收藏", String(stats.pinnedCount), color: .yellow)
+                    }
+                    if !stats.last7Days.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("最近 7 天").font(.system(size: 12, weight: .semibold))
+                            let maxDay = max(stats.last7Days.map { $0.count }.max() ?? 1, 1)
+                            ForEach(stats.last7Days, id: \.day) { entry in
+                                HStack(spacing: 8) {
+                                    Text(entry.day).font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundColor(.secondary).frame(width: 82, alignment: .leading)
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(Color.primary.opacity(0.07))
+                                            Capsule().fill(AppTheme.warmGradient)
+                                                .frame(width: max(4, geo.size.width * CGFloat(entry.count) / CGFloat(maxDay)))
+                                        }
+                                    }
+                                    .frame(height: 7)
+                                    Text("\(entry.count)").font(.system(size: 10.5, weight: .medium))
+                                        .foregroundColor(.secondary).frame(width: 26, alignment: .trailing)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.card(colorScheme)))
+                    }
+                    if !stats.topSources.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("来源 Top10").font(.system(size: 12, weight: .semibold))
+                            ForEach(Array(stats.topSources.enumerated()), id: \.offset) { pair in
+                                HStack(spacing: 8) {
+                                    Text(String(pair.offset + 1))
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(AppTheme.accent)
+                                        .frame(width: 16)
+                                    Text(pair.element.name).font(.system(size: 11.5)).lineLimit(1)
+                                    Spacer()
+                                    Text("\(pair.element.count)").font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.card(colorScheme)))
                     }
                 }
+                .padding(18)
             }
-            .padding(18)
         }
-        .frame(width: 400, height: 430)
+        .frame(width: 420, height: 470)
         .onAppear { stats = (try? store.stats()) ?? StoreStats() }
     }
 
-    private func card(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 4) {
-            Text(value).font(.system(size: 18, weight: .bold))
-            Text(title).font(.caption2).foregroundColor(.secondary)
+    private func statCard(_ title: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value).font(.system(size: 20, weight: .bold, design: .rounded)).foregroundColor(color)
+            Text(title).font(.system(size: 10.5)).foregroundColor(.secondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(Color.gray.opacity(0.12)).cornerRadius(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(color.opacity(0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(color.opacity(0.16), lineWidth: 1))
     }
 }

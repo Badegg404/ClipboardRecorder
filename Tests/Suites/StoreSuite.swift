@@ -44,9 +44,17 @@ func suiteDedup() throws {
     try assertEqual(try store.count(), 1, "相同文本只存一条")
     try assertEqual(first.id, second.id, "置顶复用原 id")
     try assertEqual(second.createdAt, 2000, "置顶后时间戳为最新")
+    // 回归保护：去重必须真正更新数据库里原条目的 created_at，而不只是返回值的字段
+    let afterDup = try store.search(query: "", filter: .all, limit: 10)
+    try assertEqual(afterDup.first?.id, first.id, "去重后原条目在首位")
+    try assertEqual(afterDup.first?.createdAt, 2000, "数据库中的时间已刷新")
 
     _ = try store.add(sampleItem(text: "另一条", createdAt: 3000))
     try assertEqual(try store.count(), 2, "不同内容新增")
+    _ = try store.add(sampleItem(text: "相同内容", createdAt: 4000))
+    let afterBump = try store.search(query: "", filter: .all, limit: 10)
+    try assertEqual(afterBump.first?.text, "相同内容", "重复复制后重新置顶")
+    try assertEqual(afterBump.first?.createdAt, 4000, "重复复制刷新时间")
 
     // 图片指纹去重
     let data = Data([1, 2, 3, 4])

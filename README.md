@@ -81,14 +81,24 @@ Or open the Swift Package in Xcode on machines with it installed.
 - Smoke tests: real NSPasteboard end-to-end (text capture / dedup / image capture / empty / paused) — 3 suites
 - App launch smoke: `open` + `pgrep` probe
 
-## Hot update (appcast)
+## Online update (GitHub Releases + appcast)
 
-1. Build: `./scripts/build.sh`, bump version in Info.plist, then `./scripts/make-upload-zip.sh` (produces zip + sha256)
-2. Upload the zip to GitHub Releases (or any HTTPS static host)
-3. Publish `appcast.json` (version / url / sha256 / notes / minOS) — see `sample-appcast.json`; the in-app default points at this repo
-4. Users check updates in Settings → Update, or it auto-checks at launch
+The app ships with an online updater. Default feed:
+`https://raw.githubusercontent.com/Badegg404/ClipboardRecorder/main/appcast.json`
 
-**Distribution note**: ad-hoc signed builds only run on the same machine. For public distribution you need a Developer ID certificate + notarization (see `scripts/make-release.sh`).
+- **First install on someone else's Mac (one time):** send `ClipboardRecorder-<version>.zip` or the GitHub Release package; unzip and drag `剪贴簿.app` into Applications. Because the build is ad-hoc signed, right-click → Open once if Gatekeeper blocks it.
+- **Installed users:** auto-check at launch, every 3 hours while running in the menu bar, or manually via menu / Settings → Check Updates. Click "Download and Install" → download zip → SHA-256 verify → replace app → relaunch. No admin prompt when the target directory is writable; otherwise macOS asks for an administrator password.
+- **Publish a new version:**
+  ```bash
+  ./scripts/publish.sh                    # auto-bump patch and publish
+  ./scripts/publish.sh "Fix xxx"          # with release notes
+  ./scripts/publish.sh minor "New feature"
+  ./scripts/publish.sh 1.2.0 "Notes"
+  ./scripts/publish.sh --local 1.2.0 "Notes" # local zip + appcast only
+  ```
+  `publish.sh` bumps `VERSION` / `BUILD_NUMBER`, builds, zips, computes SHA-256, creates/updates the GitHub Release and uploads the app + updates `appcast.json`.
+
+**Distribution note**: ad-hoc signed builds need one right-click Open on first launch. For zero-confirmation distribution use Developer ID signing + notarization (see `scripts/make-release.sh`).
 
 ## Data
 
@@ -110,6 +120,7 @@ Or open the Swift Package in Xcode on machines with it installed.
 | ⌘O | OCR image |
 | ⌘T | Pause / resume recording |
 | ⌘A / ⌘⌫ | Select all / delete selected |
+| ⌘Z | Undo the most recent deletion (when search box is empty) |
 | Esc | Close preview → clear search → leave multi-mode → close panel |
 
 ## Project structure

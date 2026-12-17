@@ -20,6 +20,9 @@ final class Settings: ObservableObject {
         static let launchAtLogin = "launchAtLogin"
         static let sensitiveSkip = "sensitiveSkip"
         static let panelAppearance = "panelAppearance"
+        static let restoreClipboard = "restoreClipboard"
+        static let lockOnOpen = "lockOnOpen"
+        static let clearOnQuit = "clearOnQuit"
     }
 
     static let defaultUpdateURL =
@@ -53,6 +56,14 @@ final class Settings: ObservableObject {
     @Published var sensitiveSkip: Bool { didSet { defaults.set(sensitiveSkip, forKey: Keys.sensitiveSkip) } }
     // 面板外观：0 = 深色固定（默认，悬浮窗深色观感），1 = 跟随系统深浅色
     @Published var panelAppearance: Int { didSet { defaults.set(panelAppearance, forKey: Keys.panelAppearance) } }
+    // 粘贴后恢复原剪贴板（模拟 ⌘V 发出后再把用户原有剪贴板还原）
+    @Published var restoreClipboard: Bool { didSet { defaults.set(restoreClipboard, forKey: Keys.restoreClipboard) } }
+    // 打开面板时要求系统认证（Touch ID / 登录密码）
+    @Published var lockOnOpen: Bool { didSet { defaults.set(lockOnOpen, forKey: Keys.lockOnOpen) } }
+    // 退出应用时清空全部历史
+    @Published var clearOnQuit: Bool { didSet { defaults.set(clearOnQuit, forKey: Keys.clearOnQuit) } }
+    // 运行期状态：全局热键是否注册成功（不持久化，供设置页实时提示）
+    @Published var hotkeyAvailable = true
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -69,8 +80,11 @@ final class Settings: ObservableObject {
             Keys.autoCheckUpdates: true,
             Keys.hasLaunchedBefore: false,
             Keys.launchAtLogin: false,
-            Keys.sensitiveSkip: false,
+            Keys.sensitiveSkip: true,
             Keys.panelAppearance: 0,
+            Keys.restoreClipboard: true,
+            Keys.lockOnOpen: false,
+            Keys.clearOnQuit: false,
         ])
         retentionDays = defaults.integer(forKey: Keys.retentionDays)
         retentionCount = defaults.integer(forKey: Keys.retentionCount)
@@ -86,6 +100,9 @@ final class Settings: ObservableObject {
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
         sensitiveSkip = defaults.bool(forKey: Keys.sensitiveSkip)
         panelAppearance = defaults.integer(forKey: Keys.panelAppearance)
+        restoreClipboard = defaults.bool(forKey: Keys.restoreClipboard)
+        lockOnOpen = defaults.bool(forKey: Keys.lockOnOpen)
+        clearOnQuit = defaults.bool(forKey: Keys.clearOnQuit)
     }
 
     func isIgnored(bundle: String) -> Bool {

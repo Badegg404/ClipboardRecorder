@@ -1,5 +1,7 @@
 import AppKit
+import LocalAuthentication
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 无边框面板子类：允许成为 key window。
 /// NSPanel 在 .borderless 样式下 canBecomeKey 默认为 false，
@@ -29,6 +31,23 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var previousApp: NSRunningApplication?
     private var cmdDown = false
     private var axAsked = false
+    /// 每次提示的唯一标识：同一文案连续弹出时，旧的延时清理不会误清掉新提示
+    private var toastToken = UUID()
+    /// 最近一次删除的条目（支持 ⌘Z 撤销删除）
+    private var recentlyDeleted: [ClipboardItem] = []
+    /// 面板解锁状态（开启「打开面板时验证身份」后每次打开需重新验证）
+    private var unlocked = false
+    private var authInProgress = false
+    /// 面板即将显示前回调（AppDelegate 用它主动轮询剪贴板，保证刚复制的内容立刻可见）
+    var onWillShow: (() -> Void)?
+    /// 面板主动写入剪贴板后的回调（AppDelegate 用它同步监听基线，避免自我记录）
+    var onProgrammaticWrite: (() -> Void)?
+    /// 截图完成后的回调（参数为截图前的前台应用，用于把截图记到正确来源并立即轮询入库）
+    var onScreenshotCompleted: ((NSRunningApplication?) -> Void)?
+    /// 截图开始/结束回调（AppDelegate 用它暂停/恢复定时轮询，避免与截图入库竞态）
+    var onScreenshotActivityChanged: ((Bool) -> Void)?
+    /// 是否正在框选截图（防止重复触发）
+    private var capturingScreen = false
     weak var statusButton: NSStatusBarButton?
 
     init(store: Store, settings: Settings, history: HistoryManager,
@@ -55,38 +74,40 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - 窗口
 
     private func buildPanel() {
-        panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 560),
+        panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 880, height: 580),
                             styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.isOpaque = true
-        panel.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1)
+        panel.backgroundColor = NSColor(calibratedWhite: 0.10, alpha: 1)
         panel.hasShadow = true
         panel.hidesOnDeactivate = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.acceptsMouseMovedEvents = true
-        panel.minSize = NSSize(width: 340, height: 200)
-        panel.maxSize = NSSize(width: 900, height: 1400)
+        panel.minSize = NSSize(width: 760, height: 480)
+        panel.maxSize = NSSize(width: 1100, height: 800)
         panel.delegate = self
         let hosting = NSHostingView(rootView: PanelView(controller: self, model: model))
         hosting.frame = panel.contentView?.bounds ?? .zero
         hosting.autoresizingMask = [.width, .height]
         hosting.wantsLayer = true
-        hosting.layer?.cornerRadius = 16
+        hosting.layer?.cornerRadius = 20
         hosting.layer?.masksToBounds = true
         panel.contentView = hosting
-        panel.setContentSize(NSSize(width: 380, height: 560))
+        panel.setContentSize(NSSize(width: 880, height: 580))
         applyAppearance()
     }
 
-    /// 应用面板外观：深色固定（darkAqua + 深灰底）或跟随系统（nil + 系统底色）；
-    /// 内容颜色由 SwiftUI 语义色（Color.primary 等）随外观自动切换
+    /// 设置页切换外观时立即同步到已创建的面板
+    func refreshAppearance() { applyAppearance() }
+
+    /// 应用面板外观：深色固定或跟随系统，背景色与 SwiftUI 主题色保持一致
     private func applyAppearance() {
         let dark = settings.panelAppearance == 0
         panel.appearance = dark ? NSAppearance(named: .darkAqua) : nil
         panel.backgroundColor = dark
-            ? NSColor(calibratedWhite: 0.12, alpha: 1)
+            ? NSColor(calibratedRed: 0.085, green: 0.09, blue: 0.115, alpha: 1)
             : NSColor.windowBackgroundColor
     }
 
@@ -104,15 +125,58 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - 显示
 
     func toggle() { panel.isVisible ? hide() : show() }
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        panel.orderOut(nil)
+        unlocked = false
+    }
 
     func show() {
         previousApp = NSWorkspace.shared.frontmostApplication
+        // 隐私锁：开启后每次打开面板需通过 Touch ID / 登录密码验证
+        if settings.lockOnOpen && !unlocked {
+            authenticateThenShow()
+            return
+        }
+        presentPanel()
+    }
+
+    /// 系统身份验证（Touch ID / 登录密码）
+    private func authenticateThenShow() {
+        guard !authInProgress else { return }
+        authInProgress = true
+        let context = LAContext()
+        var error: NSError?
+        let reason = "验证身份后查看剪贴板历史"
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            authInProgress = false
+            showToast("当前设备不支持身份验证")
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] ok, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.authInProgress = false
+                if ok {
+                    self.unlocked = true
+                    self.presentPanel()
+                }
+            }
+        }
+    }
+
+    private func presentPanel() {
         applyAppearance()   // 每次打开面板同步外观设置
+        // 每次打开都回到干净状态：清空上次搜索词与多选，避免看到「残留过滤结果」或误触多选
+        if !model.query.isEmpty { model.query = "" }
+        model.multiMode = false
+        model.multiSelected.removeAll()
+        onWillShow?()
         reload()
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        focusSearch()
     }
 
     /// 聚焦搜索框（⌘F 快捷键）
@@ -135,29 +199,46 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func positionPanel() {
         let size = panel.frame.size
+        let screen = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame
+        var x: CGFloat
+        var y: CGFloat
         if let btn = statusButton, let win = btn.window {
             let btnFrame = btn.convert(btn.bounds, to: nil)
             let btnScreenRect = win.convertToScreen(btnFrame)
-            let x = btnScreenRect.midX - size.width / 2
-            let y = btnScreenRect.minY - size.height - 4
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
+            x = btnScreenRect.midX - size.width / 2
+            y = btnScreenRect.minY - size.height - 8
+        } else if let s = screen {
+            x = s.midX - size.width / 2
+            y = s.maxY - size.height - 36
         } else {
-            guard let screen = NSScreen.main?.visibleFrame else { return }
-            let x = max(screen.minX + 8, screen.midX - size.width / 2)
-            let y = max(screen.minY + 8, screen.maxY - size.height - 36)
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
+            return
         }
+        // 夹在屏幕可见范围内，避免菜单栏图标靠边时面板被裁出屏幕
+        if let s = screen {
+            x = min(max(x, s.minX + 8), max(s.minX + 8, s.maxX - size.width - 8))
+            y = min(max(y, s.minY + 8), max(s.minY + 8, s.maxY - size.height - 8))
+        }
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
     // MARK: - 数据加载
 
-    /// 直接查询刷新（同步执行，快）
+    /// 列表刷新：使用轻量查询（不加载大图），同步更新分组列表
     func reload() {
-        model.items = (try? store.search(query: model.query, filter: model.kindFilter, limit: 300)) ?? []
+        model.items = (try? store.list(query: model.query, filter: model.kindFilter,
+                                       limit: 300, board: model.boardFilter)) ?? []
+        model.boards = (try? store.boards()) ?? []
         model.paused = settings.paused
-        if let sel = model.selectedID, !model.items.contains(where: { $0.id == sel }) {
+        // 选中项失效（或首次打开为空）时默认选中第一条，保证回车即可粘贴
+        if model.selectedID == nil || !model.items.contains(where: { $0.id == model.selectedID }) {
             model.selectedID = model.items.first?.id
         }
+    }
+
+    /// 读取完整条目（含图片/富文本数据）；列表条目为了性能不含大字段
+    func fullItem(for item: ClipboardItem) -> ClipboardItem {
+        if let full = try? store.fetch(id: item.id) { return full }
+        return item
     }
 
     /// 防抖刷新：搜索/过滤切换时调用，80ms 内合并多次
@@ -187,9 +268,12 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func showToast(_ msg: String) {
+        let token = UUID()
+        toastToken = token
         model.toast = msg
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-            if self?.model.toast == msg { self?.model.toast = nil }
+            guard let self = self, self.toastToken == token else { return }
+            self.model.toast = nil
         }
     }
 
@@ -199,21 +283,74 @@ final class PanelController: NSObject, NSWindowDelegate {
         previewWindow?.isVisible ?? false
     }
 
+    /// 区域截图：隐藏面板 → 调起系统交互式框选 → 结果写入系统剪贴板并进入历史
+    func startScreenshot() {
+        guard !capturingScreen else { return }
+        capturingScreen = true
+        let wasVisible = panel.isVisible
+        let targetApp = previousApp
+        let changeBeforeCapture = pasteboard.changeCount
+        onScreenshotActivityChanged?(true)   // 暂停定时轮询，避免截图写入剪贴板时被提前消费
+        hide()
+        // 留一点时间让面板完全消失，避免被截进画面
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self = self else { return }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            // -i 交互式框选 / -c 复制到剪贴板 / -x 静音 / -t png 输出 PNG
+            proc.arguments = ["-i", "-c", "-x", "-t", "png"]
+            proc.terminationHandler = { [weak self] p in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.capturingScreen = false
+                    self.onScreenshotActivityChanged?(false)
+                    // 同时校验退出码与剪贴板确实发生变化，兼容 screencapture 取消时退出码可能为 0 的情况
+                    let captured = p.terminationStatus == 0 && self.pasteboard.changeCount != changeBeforeCapture
+                    if captured {
+                        // 截图已在系统剪贴板中：先带原应用来源立即入库，再切回原应用方便直接 ⌘V
+                        self.onScreenshotCompleted?(targetApp)
+                        if let app = targetApp, app.bundleIdentifier != Bundle.main.bundleIdentifier {
+                            app.activate(options: [.activateAllWindows])
+                        }
+                    } else if wasVisible {
+                        // 用户 Esc 取消或截图失败：恢复原面板并提示权限排查
+                        self.show()
+                        self.showToast("未获取到截图（已取消，或需在系统设置 → 隐私与安全性 → 屏幕录制中授权「剪贴簿」）")
+                    }
+                }
+            }
+            do {
+                try proc.run()
+            } catch {
+                self.capturingScreen = false
+                self.onScreenshotActivityChanged?(false)
+                if wasVisible {
+                    self.show()
+                    self.showToast("截图启动失败")
+                }
+            }
+        }
+    }
+
     /// 双击缩略图 → 全屏查看（独立窗口盖满当前屏幕，点击/Esc/手势关闭）
     /// 传入来源条目以提供 OCR 提词上下文（查看器内可直接识别/复制文字）
     func showImagePreview(_ item: ClipboardItem) {
+        let full = fullItem(for: item)
         guard let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first,
-              let data = item.imageData,
+              let data = full.imageData,
               let image = NSImage(data: data) else { return }
         let model = ImagePreviewModel(image: image, onClose: { [weak self] in self?.closeImagePreview() })
-        model.item = item
-        model.onOCRRequest = { [weak self] it, completion in
+        model.item = full
+        model.onOCRRequest = { [weak self] it, force, completion in
             guard let self = self else { return }
-            self.ocrImage(it, toastResult: false) { text in
+            self.ocrImage(it, force: force, toastResult: false) { text in
                 DispatchQueue.main.async { completion(text) }
             }
         }
-        model.onCopyOCR = { [weak self] it in self?.copyOCRText(it) }
+        model.onCopyOCR = { [weak self] text in self?.copyOCRText(text) }
+        // 已有 OCR 缓存时直接进入已识别状态，查看器立即可复制/重新识别
+        let cachedOCR = full.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cachedOCR.isEmpty { model.ocrState = .done(cachedOCR) }
         previewModel = model
 
         if previewWindow == nil {
@@ -278,6 +415,12 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - 键盘
 
+    /// 面板失焦（点击其他应用）时立即重新上锁，避免开启隐私锁后再次打开跳过验证
+    func windowDidResignKey(_ notification: Notification) {
+        guard let w = notification.object as? NSWindow, w === panel else { return }
+        unlocked = false
+    }
+
     private func handleKey(_ e: NSEvent) -> NSEvent? {
         let cmd = e.modifierFlags.contains(.command)
         switch e.keyCode {
@@ -293,7 +436,11 @@ final class PanelController: NSObject, NSWindowDelegate {
             else { hide() }
             return nil
         case 3:  if cmd { focusSearch(); return nil }                              // ⌘F
-        case 18...26: if cmd { quickPaste(Int(e.keyCode) - 18); return nil }     // ⌘1-9
+        case 18, 19, 20, 21, 22, 23, 25, 26, 28, 29:                              // ⌘1-9（物理键码映射）
+            if cmd, let digit = digitForKeyCode(UInt(e.keyCode)), digit >= 1 {
+                quickPaste(digit - 1)
+                return nil
+            }
         case 45: if cmd { newTextItem(); return nil }                            // ⌘N
         case 14: if cmd { editSelected(); return nil }                           // ⌘E
         case 15: if cmd { renameSelected(); return nil }                         // ⌘R
@@ -302,6 +449,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         case 17: if cmd { togglePause(); return nil }                            // ⌘T
         case 0:  if cmd { selectAll(); return nil }                              // ⌘A
         case 51: if cmd { deleteSelected(); return nil }                         // ⌘⌫
+        case 6:  // ⌘Z：搜索框为空时撤销删除；搜索框有内容时交给文本框自身撤销输入
+            if cmd && model.query.isEmpty { undoDelete(); return nil }
         case 12: if cmd { quitApp(); return nil }                                // ⌘Q
         default: break
         }
@@ -345,8 +494,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - 粘贴
 
     func pasteItem(_ item: ClipboardItem) {
+        let full = fullItem(for: item)
         guard settings.pasteSimulate && PasteHelper.accessibilityGranted else {
-            pasteboard.write(item)
+            pasteboard.write(full)
+            noteProgrammaticWrite()
             if settings.pasteSimulate {
                 maybeRequestAccessibility()
                 showToast("已复制 — 未授权辅助功能，请手动 ⌘V")
@@ -355,13 +506,36 @@ final class PanelController: NSObject, NSWindowDelegate {
             }
             return
         }
-        PasteHelper.paste(item, pasteboard: pasteboard,
+        // 粘贴前备份用户当前剪贴板，模拟 ⌘V 完成后按需还原
+        let backup = settings.restoreClipboard ? pasteboard.backup() : nil
+        PasteHelper.paste(full, pasteboard: pasteboard,
                           hide: { [weak self] in self?.hide() },
                           thenActivate: previousApp)
+        noteProgrammaticWrite()
+        if let backup = backup {
+            scheduleClipboardRestore(backup, expectedChangeCount: pasteboard.changeCount, delay: 0.75)
+        }
+    }
+
+    /// 通知监听器忽略面板自身写入引起的 changeCount 变化
+    private func noteProgrammaticWrite() {
+        onProgrammaticWrite?()
+    }
+
+    /// 延迟恢复粘贴前的剪贴板；仅当期间剪贴板未被其他操作改动时才恢复
+    private func scheduleClipboardRestore(_ backup: PasteboardBackup, expectedChangeCount: Int, delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self, self.settings.restoreClipboard else { return }
+            if self.pasteboard.changeCount == expectedChangeCount {
+                self.pasteboard.restore(backup)
+                self.noteProgrammaticWrite()
+            }
+        }
     }
 
     func copyItem(_ item: ClipboardItem) {
-        pasteboard.write(item)
+        pasteboard.write(fullItem(for: item))
+        noteProgrammaticWrite()
         showToast("已复制")
     }
 
@@ -381,18 +555,32 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func pasteMultiple(_ items: [ClipboardItem]) {
         guard !items.isEmpty else { return }
-        hide()
-        if let app = previousApp { app.activate(options: [.activateAllWindows]) }
+        let fullItems = items.map { fullItem(for: $0) }
+        // 未授权辅助功能时保持面板可见并只复制第一项，确保提示能被用户看到
         guard settings.pasteSimulate && PasteHelper.accessibilityGranted else {
-            pasteboard.write(items[0])
+            pasteboard.write(fullItems[0])
+            noteProgrammaticWrite()
             maybeRequestAccessibility()
             showToast("已复制第一项 — 授权后可连续粘贴")
             return
         }
-        for (i, item) in items.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.24) { [weak self] in
-                self?.pasteboard.write(item)
-                PasteHelper.postCmdV()
+        let backup = settings.restoreClipboard ? pasteboard.backup() : nil
+        hide()
+        if let app = previousApp { app.activate(options: [.activateAllWindows]) }
+        // 等待原应用激活完成后再开始连续粘贴，避免第一项粘贴到错误的窗口
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self = self else { return }
+            for (i, item) in fullItems.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.24) { [weak self] in
+                    guard let self = self else { return }
+                    self.pasteboard.write(item)
+                    self.noteProgrammaticWrite()
+                    PasteHelper.postCmdV()
+                    // 最后一项粘贴完成后恢复原剪贴板
+                    if let backup = backup, i == fullItems.count - 1 {
+                        self.scheduleClipboardRestore(backup, expectedChangeCount: self.pasteboard.changeCount, delay: 0.75)
+                    }
+                }
             }
         }
     }
@@ -412,25 +600,42 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func newTextItem() {
         guard let s = textDialog(title: "新建文本项", message: "输入内容", initial: "", multiline: true) else { return }
-        if history.addManualText(s) != nil { reload(); showToast("已新建") }
+        guard !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showToast("内容不能为空")
+            return
+        }
+        // 当前若在某个分组下，新建条目自动归入该分组
+        if history.addManualText(s, board: model.boardFilter ?? "") != nil { reload(); showToast("已新建") }
     }
 
     func editItem(_ item: ClipboardItem) {
         if item.kind == .image { renameItem(item); return }
         guard let newText = textDialog(title: "编辑文本", message: "修改内容", initial: item.text, multiline: true) else { return }
+        guard !newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showToast("内容不能为空")
+            return
+        }
         do {
             try store.updateText(id: item.id, newText: newText)
             reload()
             showToast("已更新")
+        } catch let error as StoreError {
+            showToast("更新失败：\(error.errorDescription ?? "未知错误")")
         } catch {
-            showToast("更新失败：\(error)")
+            showToast("更新失败")
         }
     }
 
     func renameItem(_ item: ClipboardItem) {
         guard let name = textDialog(title: "重命名", message: "自定义名称", initial: item.name, multiline: false) else { return }
-        try? store.updateName(id: item.id, name: name.trimmingCharacters(in: .whitespaces))
-        reload()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try store.updateName(id: item.id, name: trimmed)
+            reload()
+            showToast(trimmed.isEmpty ? "已恢复默认名称" : "已重命名")
+        } catch {
+            showToast("重命名失败")
+        }
     }
 
     private func editSelected() {
@@ -457,37 +662,149 @@ final class PanelController: NSObject, NSWindowDelegate {
         pinItem(item)
     }
 
+    // MARK: - 分组 / 预览 / 保存 / 拖拽
+
+    func setBoardFilter(_ board: String?) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            model.boardFilter = board
+            reload()
+        }
+    }
+
+    /// 移动到自定义分组（输入空串表示移出分组）
+    func moveItemToBoard(_ item: ClipboardItem) {
+        guard let value = textDialog(title: "移动到分组", message: "输入分组名称（留空移出分组）", initial: item.board, multiline: false) else { return }
+        let board = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try store.setBoard(id: item.id, board: board)
+            reload()
+            showToast(board.isEmpty ? "已移出分组" : "已移动到「\(board)」")
+        } catch {
+            showToast("移动失败")
+        }
+    }
+
+    /// 打开完整内容弹窗（长文本 / OCR 文本）
+    func showFullText(_ item: ClipboardItem) {
+        let full = fullItem(for: item)
+        let alert = NSAlert()
+        alert.messageText = item.displayName.isEmpty ? "完整内容" : item.displayName
+        alert.informativeText = "\(item.kind.label) · \(item.sourceApp.isEmpty ? "未知来源" : item.sourceApp)"
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 280))
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 460, height: 280))
+        tv.string = full.detailText
+        tv.isEditable = false
+        tv.isRichText = false
+        tv.font = NSFont.systemFont(ofSize: 13)
+        tv.isVerticallyResizable = true
+        tv.textContainerInset = NSSize(width: 6, height: 6)
+        scroll.documentView = tv
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "关闭")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    /// 保存图片条目到本地文件
+    func saveImage(_ item: ClipboardItem) {
+        guard item.kind == .image, let data = fullItem(for: item).imageData else {
+            showToast("暂无图片数据")
+            return
+        }
+        let isJPEG = data.count > 2 && data[0] == 0xFF && data[1] == 0xD8
+        let panel = NSSavePanel()
+        panel.title = "保存图片"
+        panel.nameFieldStringValue = isJPEG ? "剪贴板图片.jpg" : "剪贴板图片.png"
+        panel.allowedContentTypes = isJPEG ? [UTType.jpeg] : [UTType.png]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            showToast("图片已保存")
+        } catch {
+            showToast("保存失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// 拖拽条目到其他应用（文本 / 图片 / 文件）
+    func dragProvider(for item: ClipboardItem) -> NSItemProvider {
+        switch item.kind {
+        case .file:
+            if let first = item.filePaths.first, let provider = NSItemProvider(contentsOf: URL(fileURLWithPath: first)) {
+                return provider
+            }
+            return NSItemProvider()
+        case .image:
+            let data = fullItem(for: item).imageData ?? Data()
+            let isJPEG = data.count > 2 && data[0] == 0xFF && data[1] == 0xD8
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: isJPEG ? "public.jpeg" : "public.png", visibility: .all) { completion in
+                completion(data.isEmpty ? nil : data, nil)
+                return nil
+            }
+            return provider
+        case .text, .link:
+            let text = item.text
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: "public.utf8-plain-text", visibility: .all) { completion in
+                completion(text.data(using: .utf8), nil)
+                return nil
+            }
+            return provider
+        }
+    }
+
+    /// 取条目完整图片数据：列表条目通常已带 imageData，缺失时回查数据库兜底
+    private func imageData(for item: ClipboardItem) -> Data? {
+        if let data = item.imageData { return data }
+        guard let fetched = try? store.fetch(id: item.id) else { return nil }
+        return fetched.imageData
+    }
+
+    /// 后台 OCR 并写回数据库（唯一识别入口，统一供 ⌘O / 右键 / 查看器 / 重新识别复用）
+    private func performOCR(id: String, data: Data, completion: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let raw = OCR.recognizeText(in: data)
+            let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async {
+                guard let self = self else { completion(nil); return }
+                guard let t = text, !t.isEmpty else { completion(nil); return }
+                try? self.store.setOCR(id: id, text: t)
+                self.reload()
+                completion(t)
+            }
+        }
+    }
+
     /// 图片 OCR：后台提词 → 入库 → 刷新。completion 在主线程回传提取文本（nil = 无文字/失败）。
+    /// force=true 时忽略已缓存文字强制重新识别（查看器「重新识别」）
     /// toastResult=true 用于右键/⌘O（弹 toast 反馈）；全屏查看器传 false，由查看器 UI 自行反馈
-    func ocrImage(_ item: ClipboardItem, toastResult: Bool = true,
+    func ocrImage(_ item: ClipboardItem, force: Bool = false, toastResult: Bool = true,
                   completion: ((String?) -> Void)? = nil) {
         guard item.kind == .image else { completion?(nil); return }
-        guard let data = item.imageData else {
+        let cached = item.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !force && !cached.isEmpty {
+            if toastResult {
+                showToast(cached.replacingOccurrences(of: "\n", with: " ").prefix(60) + "…（已提取，⌘O 重新识别）")
+            }
+            completion?(cached)
+            return
+        }
+        guard let data = imageData(for: item) else {
             if toastResult { showToast("暂无图片数据，无法识别") }
             completion?(nil)
             return
         }
-        if !item.ocrText.isEmpty {
-            if toastResult {
-                showToast(item.ocrText.replacingOccurrences(of: "\n", with: " ").prefix(60) + "…（已提取，⌘O 重新识别）")
-            }
-            completion?(item.ocrText)
-            return
-        }
         if toastResult { showToast("OCR 提取中…") }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let text = OCR.recognizeText(in: data)
-            DispatchQueue.main.async {
-                guard let self = self else { completion?(nil); return }
-                if let t = text, !t.isEmpty {
-                    try? self.store.setOCR(id: item.id, text: t)
-                    self.reload()
-                    if toastResult { self.showToast("已提取 \(t.components(separatedBy: .newlines).count) 行") }
-                    completion?(t)
-                } else {
-                    if toastResult { self.showToast("未识别到文字") }
-                    completion?(nil)
-                }
+        performOCR(id: item.id, data: data) { [weak self] text in
+            guard let self = self else { completion?(nil); return }
+            if let t = text {
+                if toastResult { self.showToast("已提取 \(t.components(separatedBy: .newlines).count) 行") }
+                completion?(t)
+            } else {
+                if toastResult { self.showToast("未识别到文字") }
+                completion?(nil)
             }
         }
     }
@@ -518,47 +835,41 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 复制 OCR 提取的文字（右键菜单 / 全屏查看器）
-    func copyOCRText(_ item: ClipboardItem) {
-        let text = item.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            showToast("该图片尚未提取文字")
-            return
-        }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        showToast("已复制提取文字（\(text.components(separatedBy: .newlines).count) 行）")
+    /// 把文字写入剪贴板并提示（统一走注入的 pasteboard，避免绕过抽象直接访问系统剪贴板）
+    private func copyTextToPasteboard(_ text: String, prefix: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        pasteboard.writeText(clean)
+        noteProgrammaticWrite()
+        let lines = clean.components(separatedBy: .newlines).count
+        showToast("\(prefix)（\(lines) 行）")
+    }
+
+    /// 复制 OCR 提取的文字（全屏查看器按当前识别结果直接传入文本）
+    func copyOCRText(_ text: String) {
+        copyTextToPasteboard(text, prefix: "已复制提取文字")
     }
 
     /// 提取文字到剪贴板：已有文字直接复制，否则先识别再复制（右键菜单统一入口）
     func extractTextToClipboard(_ item: ClipboardItem) {
         guard item.kind == .image else { return }
-        if !item.ocrText.isEmpty {
-            let text = item.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            showToast("已复制识别文字（\(text.components(separatedBy: .newlines).count) 行）")
+        let cached = item.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cached.isEmpty {
+            copyTextToPasteboard(cached, prefix: "已复制识别文字")
             return
         }
-        guard let data = item.imageData else { showToast("暂无图片数据，无法识别"); return }
+        guard imageData(for: item) != nil else {
+            showToast("暂无图片数据，无法识别")
+            return
+        }
         showToast("OCR 提取中…")
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        ocrImage(item, force: true, toastResult: false) { [weak self] text in
             guard let self = self else { return }
-            let text = OCR.recognizeText(in: data)
-            DispatchQueue.main.async {
-                if let t = text, !t.isEmpty {
-                    try? self.store.setOCR(id: item.id, text: t)
-                    self.reload()
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(t, forType: .string)
-                    self.showToast("已复制识别文字（\(t.components(separatedBy: .newlines).count) 行）")
-                } else {
-                    self.showToast("未识别到文字")
-                }
+            guard let t = text else {
+                self.showToast("未识别到文字")
+                return
             }
+            self.copyTextToPasteboard(t, prefix: "已复制识别文字")
         }
     }
 
@@ -572,22 +883,56 @@ final class PanelController: NSObject, NSWindowDelegate {
         showToast("已忽略「\(item.sourceApp)」的记录")
     }
 
-    func deleteItem(_ item: ClipboardItem) {
-        try? store.delete(id: item.id)
+    /// 删除条目：记录最近一次删除，支持 ⌘Z 撤销
+    private func delete(_ items: [ClipboardItem]) {
+        guard !items.isEmpty else { return }
+        for item in items {
+            try? store.delete(id: item.id)
+            model.multiSelected.remove(item.id)
+        }
+        recentlyDeleted = items
         reload()
+        showToast(items.count > 1 ? "已删除 \(items.count) 项（⌘Z 撤销）" : "已删除（⌘Z 撤销）")
     }
+
+    func deleteItem(_ item: ClipboardItem) {
+        delete([item])
+    }
+
     private func deleteSelected() {
         if model.multiMode && !model.multiSelected.isEmpty {
-            for id in model.multiSelected { try? store.delete(id: id) }
-            model.multiSelected.removeAll()
+            delete(model.items.filter { model.multiSelected.contains($0.id) })
         } else if let item = selectedItem() {
-            try? store.delete(id: item.id)
+            delete([item])
+        }
+    }
+
+    /// 撤销最近一次删除（恢复原内容、收藏状态与时间戳）
+    private func undoDelete() {
+        guard !recentlyDeleted.isEmpty else { return }
+        let items = recentlyDeleted
+        recentlyDeleted = []
+        var restored = 0
+        for item in items {
+            // 按原样恢复（保留 id/时间戳/收藏/分组/缩略图）；若期间已复制同内容则不覆盖、不重排
+            if (try? store.insertIfAbsent(item)) == true { restored += 1 }
         }
         reload()
+        showToast(restored > 0 ? "已恢复 \(restored) 项" : "没有可撤销的删除")
+    }
+
+    func openLink(_ item: ClipboardItem) {
+        guard item.kind == .link,
+              let url = URL(string: item.text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func clearHistory() {
         try? store.clearAll()
+        recentlyDeleted = []
+        model.multiMode = false
+        model.multiSelected.removeAll()
+        model.selectedID = nil
         reload()
         showToast("历史已清空")
     }
@@ -608,38 +953,45 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - 对话框
 
+    /// 文本输入对话框：单行（重命名）用 NSTextField，多行（编辑/新建）用 NSTextView；
+    /// 统一设置初始焦点并读取结果，避免两个分支各自维护
     private func textDialog(title: String, message: String, initial: String, multiline: Bool) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: "确定")
         alert.addButton(withTitle: "取消")
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: multiline ? 160 : 26))
+        let width: CGFloat = 380
+        let field: NSView
+        let focusView: NSView
+        let readText: () -> String
         if multiline {
-            let scroll = NSScrollView(frame: container.bounds)
-            let tv = NSTextView(frame: container.bounds)
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 160))
+            let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 160))
             tv.string = initial
             tv.isEditable = true
             tv.isRichText = false
             tv.font = NSFont.systemFont(ofSize: 13)
+            tv.isVerticallyResizable = true
+            tv.textContainerInset = NSSize(width: 4, height: 4)
             scroll.documentView = tv
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
-            container.addSubview(scroll)
+            field = scroll
+            focusView = tv
+            readText = { tv.string }
         } else {
-            let tf = NSTextField(frame: NSRect(x: 0, y: 2, width: 380, height: 24))
+            let tf = NSTextField(frame: NSRect(x: 0, y: 2, width: width, height: 24))
             tf.stringValue = initial
-            container.addSubview(tf)
-            alert.accessoryView = container
-            alert.window.makeFirstResponder(tf)
-            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-            return tf.stringValue
+            field = tf
+            focusView = tf
+            readText = { tf.stringValue }
         }
-        alert.accessoryView = container
+        alert.accessoryView = field
+        // 附件视图挂载后设置初始焦点：弹窗一出现即可直接输入
+        alert.window.initialFirstResponder = focusView
+        alert.window.makeFirstResponder(focusView)
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        if let scroll = container.subviews.first as? NSScrollView, let tv = scroll.documentView as? NSTextView {
-            return tv.string
-        }
-        return nil
+        return readText()
     }
 }

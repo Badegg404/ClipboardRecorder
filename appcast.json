@@ -1,7 +1,7 @@
 {
-  "version": "1.0.2",
-  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.0.2/ClipboardRecorder-1.0.2.zip",
-  "sha256": "8fa682d83f4d0b8bd5e81169743913918e672639e60a06b01ef7ead7ebeabc4c",
-  "notes": "V1.0.2：热更新修复权限问题、右键菜单合并 OCR 按钮、自动清理生效摘要、术语统一、DMG 安装包",
+  "version": "1.1.0",
+  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.0/ClipboardRecorder-1.1.0.zip",
+  "sha256": "ec34921b1164ef3f49bf34726aa669d4f2070ce478d9901302393cebc9662019",
+  "notes": "剪贴簿 1.1.0：全功能内测修复、区域截图、富文本/文件支持、加密存储、隐私锁与新版蓝色图标；支持在线一键升级",
   "minOS": "13.0"
 }

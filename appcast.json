@@ -1,7 +1,7 @@
 {
-  "version": "1.1.5",
-  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.5/ClipboardRecorder-1.1.5.zip",
-  "sha256": "bbe95c90bce7d9352774314dccce3c00c527a1fe4a7d7458307255f9e792c587",
-  "notes": "面板底部新增检查更新按钮",
+  "version": "1.1.6",
+  "url": "https://github.com/Badegg404/ClipboardRecorder/releases/download/v1.1.6/ClipboardRecorder-1.1.6.zip",
+  "sha256": "5ba2d223ececbe8c3b873beea49313c950ab99dc43722baf438a7d397792916c",
+  "notes": "面板与图片预览窗口提升至系统最高层级，覆盖其他所有窗口，方便随时复制",
   "minOS": "13.0"
 }

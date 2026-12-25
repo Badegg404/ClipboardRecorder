@@ -12,6 +12,9 @@ final class KeyablePanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
+/// 系统最高窗口层级（仅次于光标层）：让剪贴簿面板覆盖所有应用窗口、悬浮窗与全屏窗口
+private let topmostPanelLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
+
 /// 面板控制器
 final class PanelController: NSObject, NSWindowDelegate {
     let store: Store
@@ -83,7 +86,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 880, height: 580),
                             styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
-        panel.level = .floating
+        panel.level = topmostPanelLevel
         panel.isOpaque = true
         panel.backgroundColor = NSColor(calibratedWhite: 0.10, alpha: 1)
         panel.hasShadow = true
@@ -186,6 +189,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             model.paused = settings.paused
         }
         positionPanel()
+        // 每次从菜单栏打开时强制置顶，避免被其他置顶工具改写了层级
+        panel.level = topmostPanelLevel
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         focusSearch()
@@ -426,7 +431,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             let win = KeyablePanel(contentRect: screen.visibleFrame,
                                    styleMask: [.borderless, .fullSizeContentView],
                                    backing: .buffered, defer: false)
-            win.level = .floating
+            win.level = topmostPanelLevel
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = false
